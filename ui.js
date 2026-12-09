@@ -240,14 +240,22 @@ function drawDieRail() {
     }
   }
 
-  // Each fold: a dimension line with end ticks, and dashed lines down to
-  // the gaps where its ends land.
+  // Each fold: a dimension line with end ticks. fold.start and fold.end are
+  // the centres of its end gaps, so the fold itself (its typed length) runs
+  // from half an end gap inside each of them. The solid line and ticks show
+  // the fold length; a thin line carries on to each gap centre, where a
+  // dashed line drops down into the gap.
   layout.folds.forEach((fold, position) => {
     const y = TOP + (levelCount - 1 - levels[position]) * ROW_HEIGHT + 16;
-    const left = toX(fold.start);
-    const right = toX(fold.end);
+    const leftCentre = toX(fold.start);
+    const rightCentre = toX(fold.end);
+    const left = toX(fold.start + layout.endGap / 2);
+    const right = toX(fold.end - layout.endGap / 2);
+    for (const x of [leftCentre, rightCentre]) {
+      svgContent += `<line x1="${x}" x2="${x}" y1="${y}" y2="${DIE_TOP - 6}" stroke="var(--fold)" stroke-dasharray="3 3"/>`;
+    }
+    svgContent += `<line x1="${leftCentre}" x2="${rightCentre}" y1="${y}" y2="${y}" stroke="var(--fold)" stroke-width="1" opacity=".7"/>`;
     for (const x of [left, right]) {
-      svgContent += `<line x1="${x}" x2="${x}" y1="${y - 6}" y2="${DIE_TOP - 6}" stroke="var(--fold)" stroke-dasharray="3 3"/>`;
       svgContent += `<line x1="${x}" x2="${x}" y1="${y - 7}" y2="${y + 7}" stroke="var(--fold)" stroke-width="2.5"/>`;
     }
     svgContent += `<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="var(--fold)" stroke-width="2.5"/>`;
@@ -346,14 +354,15 @@ function showResults() {
   const foldsLongestFirst = layout.folds.slice().sort((a, b) => b.length - a.length);
   const foldRows = foldsLongestFirst.map(fold =>
     `<tr><td><b>${escapeHtml(formatInches(fold.length))}</b></td><td class="n">${fold.count}</td>` +
+    `<td class="n">${escapeHtml(formatInches(fold.span))}</td>` +
     `<td class="n">${escapeHtml(formatInches(fold.start))}</td><td class="n">${escapeHtml(formatInches(fold.end))}</td>` +
     `<td>${fold.parentLength ? escapeHtml(formatInches(fold.parentLength)) : 'bed'}</td></tr>`).join('');
 
   results.innerHTML = `<section class="panel"><h2>Dies to pull from the rack</h2><div class="pull">${pullCards}</div>
   <div class="cols"><div><div class="drawhead"><h2 style="margin:0">Setup sheet, left to right</h2><button type="button" id="copySheet">Copy sheet</button></div>
   <div class="scroll"><table><thead><tr><th class="n">#</th><th>Die</th><th class="n">From</th><th class="n">To</th></tr></thead><tbody>${sheetRows}</tbody></table></div><p class="note" id="copyStatus"></p></div>
-  <div><h2>Where each fold goes</h2><div class="scroll"><table><thead><tr><th>Fold</th><th class="n">Qty</th><th class="n">Left end</th><th class="n">Right end</th><th>Inside</th></tr></thead><tbody>${foldRows}</tbody></table></div>
-  <p class="note">Line the part up so each fold end is at the position shown. Ends of nested folds fall in gaps inside the larger fold.</p></div></div></section>`;
+  <div><h2>Where each fold goes</h2><div class="scroll"><table><thead><tr><th>Fold</th><th class="n">Qty</th><th class="n">On bed</th><th class="n">Left gap center</th><th class="n">Right gap center</th><th>Inside</th></tr></thead><tbody>${foldRows}</tbody></table></div>
+  <p class="note">Folds are measured between the centers of their end gaps, so each fold takes up its length plus one end-of-fold gap (${escapeHtml(formatInches(layout.endGap))}) on the bed: half a gap, the fold, half a gap. Left and right positions are the gap centers. Ends of nested folds fall in gaps inside the larger fold.</p></div></div></section>`;
 
   // "Copy sheet" puts a plain-text version on the clipboard.
   element('copySheet').onclick = () => {
@@ -362,8 +371,8 @@ function showResults() {
     layout.sequence.forEach(item => lines.push(item.type === 'die'
       ? `${++number}. ${formatInches(item.size)} die  ${formatInches(item.start)} to ${formatInches(item.end)}`
       : `   gap ${formatInches(item.end - item.start)}`));
-    lines.push('', 'Folds:');
-    foldsLongestFirst.forEach(fold => lines.push(`${formatInches(fold.length)}${fold.count > 1 ? ' x' + fold.count : ''}: ${formatInches(fold.start)} to ${formatInches(fold.end)}`));
+    lines.push('', 'Folds (end gap center to end gap center):');
+    foldsLongestFirst.forEach(fold => lines.push(`${formatInches(fold.length)}${fold.count > 1 ? ' x' + fold.count : ''}: ${formatInches(fold.start)} to ${formatInches(fold.end)} (${formatInches(fold.span)} on bed)`));
     navigator.clipboard.writeText(lines.join('\n')).then(
       () => { element('copyStatus').textContent = 'Copied.'; },
       () => { element('copyStatus').textContent = 'Copy was blocked by the browser.'; });

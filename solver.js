@@ -6,6 +6,9 @@
 // of dies (with gaps) where:
 //   * every fold end sits inside a gap, at least half the end-of-fold gap
 //     clear of the dies on each side,
+//   * each fold is measured from the centres of its end gaps, so a fold of
+//     length X with end-of-fold gap Y takes up Y/2 + X + Y/2 on the bed
+//     (its dies run across X, with half an end gap beyond each side),
 //   * no gap under a fold is wider than the maximum gap,
 //   * smaller folds nest inside larger ones (or sit side by side on the bed
 //     if that is allowed), and
@@ -134,17 +137,21 @@ function solveLayout(input) {
   // --- Step 2: list each different fold length once, longest first ---
   // Folds of the same length use the same span of dies, so they are merged
   // and counted. "folds[0]" is always the longest fold.
+  // "length" is the fold as typed. "span" is the room it takes on the bed,
+  // from the centre of one end gap to the centre of the other:
+  //       span = endGap/2 + length + endGap/2
+  // Everything that places dies and folds works with the span.
   const folds = [];
   for (const length of [...input.folds].sort((a, b) => b - a)) {
     const previous = folds[folds.length - 1];
     if (previous && Math.abs(previous.length - length) < 1e-6) previous.count++;
-    else folds.push({ length, count: 1 });
+    else folds.push({ length, span: length + endGap, count: 1 });
   }
   const foldCount = folds.length;
 
-  const tooLong = folds.filter(fold => fold.length > bedLength + TOLERANCE);
+  const tooLong = folds.filter(fold => fold.span > bedLength + TOLERANCE);
   if (tooLong.length) {
-    return { ok: false, errors: [`Fold ${formatInches(tooLong[0].length)} is longer than the press brake (${formatInches(bedLength)}).`] };
+    return { ok: false, errors: [`Fold ${formatInches(tooLong[0].length)} plus its end gaps (${formatInches(tooLong[0].span)}) is longer than the press brake (${formatInches(bedLength)}).`] };
   }
 
   // --- Step 3: die sizes (largest first) and how many of each we have --
@@ -157,7 +164,7 @@ function solveLayout(input) {
   // The fewest-dies table below works in whole grid steps. The step is
   // 1/128" unless the longest fold is so long that the table would get too
   // big, in which case it grows to 1/64", 1/32" and so on.
-  const longestFold = folds[0].length;
+  const longestFold = folds[0].span;
   let gridStep = 1 / 128;
   for (const candidateStep of [1 / 128, 1 / 64, 1 / 32, 1 / 16, 1 / 8, 1 / 4]) {
     gridStep = candidateStep;
@@ -324,10 +331,10 @@ function solveLayout(input) {
     // different fold lengths every combination is tried; above that, only
     // the plain chain (each fold inside the next longer one).
     const parentOf = new Array(foldCount).fill(-1);          // -1 = on the bed
-    const ownLengthLeft = folds.map(fold => fold.length);     // length not taken by smaller folds
+    const ownLengthLeft = folds.map(fold => fold.span);       // span not taken by smaller folds
     const childrenOf = folds.map(() => []);
     let bestNesting = null;
-    let lengthOnBed = folds[0].length;
+    let lengthOnBed = folds[0].span;
     let setupsOnBed = 1;
 
     // Total dies for the current nesting, ignoring stock limits.
@@ -376,23 +383,23 @@ function solveLayout(input) {
       // Option A: inside one of the longer folds.
       const possibleParents = tryEveryNesting ? [...Array(foldIndex).keys()].reverse() : [foldIndex - 1];
       for (const parent of possibleParents) {
-        if (ownLengthLeft[parent] + TOLERANCE < fold.length) continue; // no room left in it
-        ownLengthLeft[parent] -= fold.length;
+        if (ownLengthLeft[parent] + TOLERANCE < fold.span) continue; // no room left in it
+        ownLengthLeft[parent] -= fold.span;
         childrenOf[parent].push(foldIndex);
         parentOf[foldIndex] = parent;
         placeFold(foldIndex + 1);
         childrenOf[parent].pop();
-        ownLengthLeft[parent] += fold.length;
+        ownLengthLeft[parent] += fold.span;
       }
 
       // Option B: on the bed by itself, if allowed and there is room.
-      if (allowSeparate && lengthOnBed + fold.length <= bedLength + TOLERANCE) {
+      if (allowSeparate && lengthOnBed + fold.span <= bedLength + TOLERANCE) {
         parentOf[foldIndex] = -1;
-        lengthOnBed += fold.length;
+        lengthOnBed += fold.span;
         setupsOnBed++;
         placeFold(foldIndex + 1);
         setupsOnBed--;
-        lengthOnBed -= fold.length;
+        lengthOnBed -= fold.span;
       }
     }
 
@@ -419,7 +426,7 @@ function solveLayout(input) {
       // widest, must at least reach across the longest fold.
       const totalStockLength = dieSizes.reduce((sum, size, i) => sum + (isFinite(quantityAvailable[i]) ? size * quantityAvailable[i] : 1e9), 0);
       const totalStockCount = quantityAvailable.reduce((sum, quantity) => sum + quantity, 0);
-      if (totalStockLength + totalStockCount * maxGap < folds[0].length) return { stockFail: true };
+      if (totalStockLength + totalStockCount * maxGap < folds[0].span) return { stockFail: true };
 
       // All die sets (up to 600) that can cover a leftover length, fewest
       // dies first, then longest total. Remembered for reuse.
@@ -539,7 +546,7 @@ function solveLayout(input) {
     function layOutFold(foldIndex, start) {
       const children = childrenOfFold[foldIndex];
       const stretchCount = Math.min(children.length + 1, MAX_STRETCHES);
-      const ownLength = folds[foldIndex].length - children.reduce((sum, child) => sum + folds[child].length, 0);
+      const ownLength = folds[foldIndex].span - children.reduce((sum, child) => sum + folds[child].span, 0);
 
       const slots = [];
       for (let j = 0; j <= children.length; j++) slots.push({ sizes: [], startingLength: 0, empty: false });
@@ -599,7 +606,7 @@ function solveLayout(input) {
       }
       if (Math.abs(difference) > 1e-6) roundingProblem = true;
 
-      placedFolds.push({ foldIndex, start, end: start + folds[foldIndex].length });
+      placedFolds.push({ foldIndex, start, end: start + folds[foldIndex].span });
 
       // Walk left to right: a slot of dies, then a smaller fold, and so on.
       let position = start;
@@ -626,7 +633,7 @@ function solveLayout(input) {
         position += slot.length;
         if (j < children.length) {
           layOutFold(children[j], position);
-          position += folds[children[j]].length;
+          position += folds[children[j]].span;
         }
       });
     }
@@ -634,13 +641,13 @@ function solveLayout(input) {
     // Folds on the bed by themselves are spaced up to 2" apart, and the
     // whole setup is centred on the bed.
     const foldsOnBed = [...parentOfFold.keys()].filter(foldIndex => parentOfFold[foldIndex] < 0);
-    const lengthOfFoldsOnBed = foldsOnBed.reduce((sum, foldIndex) => sum + folds[foldIndex].length, 0);
+    const lengthOfFoldsOnBed = foldsOnBed.reduce((sum, foldIndex) => sum + folds[foldIndex].span, 0);
     const freeRoom = bedLength - lengthOfFoldsOnBed;
     const spacing = foldsOnBed.length > 1 ? Math.min(2, freeRoom / (foldsOnBed.length + 1)) : 0;
     let nextStart = (freeRoom - spacing * (foldsOnBed.length - 1)) / 2;
     for (const foldIndex of foldsOnBed) {
       layOutFold(foldIndex, nextStart);
-      nextStart += folds[foldIndex].length + spacing;
+      nextStart += folds[foldIndex].span + spacing;
     }
     placedDies.sort((a, b) => a.start - b.start);
     placedFolds.sort((a, b) => a.foldIndex - b.foldIndex);
@@ -714,17 +721,21 @@ function solveLayout(input) {
   // No layout at all: find out whether one fold is impossible on its own.
   if (!result) {
     const reasons = [];
-    const foldWorksAlone = length => solveLayout({ folds: [length], dies: input.dies, endGap, maxGap, bedLength: Math.max(bedLength, length), allowSeparate: true, isInnerCheck: true }).ok;
+    const foldWorksAlone = length => solveLayout({ folds: [length], dies: input.dies, endGap, maxGap, bedLength: Math.max(bedLength, length + endGap), allowSeparate: true, isInnerCheck: true }).ok;
     const impossibleFolds = input.isInnerCheck ? [] : folds.filter(fold => !foldWorksAlone(fold.length));
     if (!input.isInnerCheck && impossibleFolds.length) {
-      reasons.push(`No combination of the listed dies fits fold ${impossibleFolds.map(fold => formatInches(fold.length)).join(', ')}: its dies must total between the fold length minus ${formatInches(maxGap)} per die and the fold length minus ${formatInches(endGap)}. Try adding a smaller die size.`);
+      reasons.push(`No combination of the listed dies fits fold ${impossibleFolds.map(fold => formatInches(fold.length)).join(', ')}: its dies must total no more than the fold length, and no less than the fold length plus ${formatInches(endGap)} minus ${formatInches(maxGap)} per die. Try adding a smaller die size.`);
     } else {
       reasons.push('These folds cannot all be nested and fitted on the bed with the listed dies. Try adding smaller die sizes, a longer bed, or allowing separate setups.');
     }
     return { ok: false, errors: reasons };
   }
 
-  if (result.problems.length) return { ok: false, errors: ['Internal check failed: ' + result.problems[0]] };
+  // Both tries broke a rule. This happens when three or more fold ends would
+  // have to crowd into one gap, which makes that gap too wide.
+  if (result.problems.length) {
+    return { ok: false, errors: ['These folds cannot all be nested with the listed dies without a gap wider than the max gap (' + result.problems[0] + '). Try adding smaller die sizes, a longer bed, or allowing separate setups.'] };
+  }
 
   // --- The finished layout ------------------------------------------------
   // sequence: dies and the gaps between them, left to right
@@ -744,10 +755,11 @@ function solveLayout(input) {
     dies: placedDies,               // [{ size, start, end }] left to right
     sequence,                       // dies and gaps, left to right
     folds: result.placedFolds.map(placed => ({
-      length: folds[placed.foldIndex].length,
+      length: folds[placed.foldIndex].length,  // as typed
+      span: folds[placed.foldIndex].span,      // end gap centre to end gap centre
       count: folds[placed.foldIndex].count,  // how many folds have this length
-      start: placed.start,
-      end: placed.end,
+      start: placed.start,                    // centre of the left end gap
+      end: placed.end,                        // centre of the right end gap
       parentLength: result.parentOf[placed.foldIndex] < 0 ? null : folds[result.parentOf[placed.foldIndex]].length,
       index: placed.foldIndex,
       parentIndex: result.parentOf[placed.foldIndex],  // -1 = on the bed

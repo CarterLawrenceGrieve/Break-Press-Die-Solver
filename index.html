@@ -112,6 +112,7 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
     <details>
       <summary>How the plan is built</summary>
       <ul class="rules">
+        <li>Each fold is measured from the center of one end gap to the center of the other, so a fold of length X with end-of-fold gap Y takes up Y/2 + X + Y/2 on the bed. Its dies stay within X.</li>
         <li>Every fold end sits inside a gap, at least half the end-of-fold gap clear of the dies on each side.</li>
         <li>Every gap under a fold is no wider than the max gap, including the gap where a smaller fold's end lands.</li>
         <li>Smaller folds nest inside larger ones and can be placed anywhere along them; folds of the same length share one span.</li>
@@ -130,7 +131,7 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
         </div>
       </div>
       <div class="scroll" id="drawingScroller"><svg id="drawing" role="img" aria-label="Die arrangement drawing"></svg></div>
-      <div class="legend"><span><i style="background:var(--steel)"></i>Die</span><span><i style="background:var(--gap)"></i>Gap where a fold ends</span><span><i style="background:var(--fold)"></i>Fold span</span><span>Positions are measured from the left end of the bed.</span></div>
+      <div class="legend"><span><i style="background:var(--steel)"></i>Die</span><span><i style="background:var(--gap)"></i>Gap where a fold ends</span><span><i style="background:var(--fold)"></i>Fold length (thin line runs on to the end gap centers)</span><span>Positions are measured from the left end of the bed.</span></div>
     </section>
     <div id="results"></div>
   </div>
