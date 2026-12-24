@@ -63,11 +63,11 @@ function solveLayout(input) {
 
   // --- Step 1: check the inputs ---------------------------------------
   const inputErrors = [];
-  if (!(endGap > 0)) inputErrors.push('End-of-fold gap must be more than 0.');
-  if (!(maxGap >= endGap)) inputErrors.push('Max gap within a fold must be at least the end-of-fold gap.');
-  if (!(bedLength > 0)) inputErrors.push('Press brake length must be more than 0.');
-  if (!input.folds.length) inputErrors.push('Enter at least one fold length.');
-  if (!input.dies.length) inputErrors.push('Enter at least one die size.');
+  if (!(endGap > 0)) inputErrors.push('Clearance gap minimum must be more than 0.');
+  if (!(maxGap >= endGap)) inputErrors.push('Clearance gap maximum must be at least the clearance gap minimum.');
+  if (!(bedLength > 0)) inputErrors.push('Total ram width must be more than 0.');
+  if (!input.folds.length) inputErrors.push('Enter at least one break length.');
+  if (!input.dies.length) inputErrors.push('Enter at least one punch size.');
   if (inputErrors.length) return { ok: false, errors: inputErrors };
 
   // --- Step 2: list each different fold length once, longest first ---
@@ -87,7 +87,7 @@ function solveLayout(input) {
 
   const tooLong = folds.filter(fold => fold.span > bedLength + TOLERANCE);
   if (tooLong.length) {
-    return { ok: false, errors: [`Fold ${formatInches(tooLong[0].length)} plus its end gaps (${formatInches(tooLong[0].span)}) is longer than the press brake (${formatInches(bedLength)}).`] };
+    return { ok: false, errors: [`Break ${formatInches(tooLong[0].length)} plus its clearance gaps (${formatInches(tooLong[0].span)}) is longer than the ram (${formatInches(bedLength)}).`] };
   }
 
   // --- Step 3: die sizes (largest first) and how many of each we have --
@@ -155,15 +155,15 @@ function solveLayout(input) {
   if (result && result.stockFail) {
     const unlimited = solveLayout({ ...input, stock: (input.stock || []).map(die => ({ size: die.size, quantity: Infinity })) });
     const messages = [result.timedOut
-      ? 'No layout within the dies in stock was found in the time allowed. The stock may be too tight for these folds.'
-      : 'No layout fits the dies in stock.'];
+      ? 'No layout within the punches in stock was found in the time allowed. The stock may be too tight for these breaks.'
+      : 'No layout fits the punches in stock.'];
     if (unlimited.ok) {
       const shortSizes = Object.keys(unlimited.countBySize).map(Number)
         .filter(size => unlimited.countBySize[size] > (stockBySize.get(size) ?? Infinity))
         .sort((a, b) => b - a);
       const shortList = shortSizes.map(size => unlimited.countBySize[size] + ' × ' + formatInches(size) + ' (you have ' + stockBySize.get(size) + ')').join(', ');
-      messages.push(`With unlimited dies the best layout uses ${unlimited.totalDies} dies` + (shortSizes.length ? `, including ${shortList}.` : '.') +
-        ' Add more dies of those sizes, add another size, or change the folds.');
+      messages.push(`With unlimited punches the best layout uses ${unlimited.totalDies} punches` + (shortSizes.length ? `, including ${shortList}.` : '.') +
+        ' Add more punches of those sizes, add another size, or change the breaks.');
     }
     return { ok: false, errors: messages };
   }
@@ -174,9 +174,9 @@ function solveLayout(input) {
     const foldWorksAlone = length => solveLayout({ folds: [length], dies: input.dies, endGap, maxGap, bedLength: Math.max(bedLength, length + endGap), allowSeparate: true, isInnerCheck: true }).ok;
     const impossibleFolds = input.isInnerCheck ? [] : folds.filter(fold => !foldWorksAlone(fold.length));
     if (!input.isInnerCheck && impossibleFolds.length) {
-      reasons.push(`No combination of the listed dies fits fold ${impossibleFolds.map(fold => formatInches(fold.length)).join(', ')}: its dies must total no more than the fold length, and no less than the fold length plus ${formatInches(endGap)} minus ${formatInches(maxGap)} per die. Try adding a smaller die size.`);
+      reasons.push(`No combination of the listed punches fits break ${impossibleFolds.map(fold => formatInches(fold.length)).join(', ')}: its punches must total no more than the break length, and no less than the break length plus ${formatInches(endGap)} minus ${formatInches(maxGap)} per punch. Try adding a smaller punch size.`);
     } else {
-      reasons.push('These folds cannot all be nested and fitted on the bed with the listed dies. Try adding smaller die sizes, a longer bed, or allowing separate setups.');
+      reasons.push('These breaks cannot all be nested and fitted on the ram with the listed punches. Try adding smaller punch sizes, a wider ram, or allowing separate setups.');
     }
     return { ok: false, errors: reasons };
   }
@@ -184,7 +184,7 @@ function solveLayout(input) {
   // Both tries broke a rule. This happens when three or more fold ends would
   // have to crowd into one gap, which makes that gap too wide.
   if (result.problems.length) {
-    return { ok: false, errors: ['These folds cannot all be nested with the listed dies without a gap wider than the max gap (' + result.problems[0] + '). Try adding smaller die sizes, a longer bed, or allowing separate setups.'] };
+    return { ok: false, errors: ['These breaks cannot all be nested with the listed punches without a gap wider than the clearance gap maximum (' + result.problems[0] + '). Try adding smaller punch sizes, a wider ram, or allowing separate setups.'] };
   }
 
   // --- The finished layout ------------------------------------------------

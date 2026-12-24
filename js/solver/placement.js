@@ -115,12 +115,12 @@ function placeDiesAndFolds(setup, tables, bestNesting, chosenDiesByFold) {
   }
 
   // Folds on the bed by themselves are spaced up to 2" apart, and the
-  // whole setup is centred on the bed.
+  // setup starts at the left end of the bed (0").
   const foldsOnBed = [...parentOfFold.keys()].filter(foldIndex => parentOfFold[foldIndex] < 0);
   const lengthOfFoldsOnBed = foldsOnBed.reduce((sum, foldIndex) => sum + folds[foldIndex].span, 0);
   const freeRoom = bedLength - lengthOfFoldsOnBed;
   const spacing = foldsOnBed.length > 1 ? Math.min(2, freeRoom / (foldsOnBed.length + 1)) : 0;
-  let nextStart = (freeRoom - spacing * (foldsOnBed.length - 1)) / 2;
+  let nextStart = 0;
   for (const foldIndex of foldsOnBed) {
     layOutFold(foldIndex, nextStart);
     nextStart += folds[foldIndex].span + spacing;

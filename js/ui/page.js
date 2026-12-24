@@ -8,14 +8,17 @@
 
 const element = id => document.getElementById(id);
 
+const DIES_FORMAT = 'quantity-x-size'; // older saves wrote dies as size x quantity
+
 // Sample values shown the first time the page opens.
 const EXAMPLE_INPUTS = {
   folds: '40, 32 1/2, 24 1/4, 15 3/4, 9 1/2, 4 1/4',
-  dies: '12 x 1\n10 x 1\n8 x 2\n6 x 2\n4 x 2\n3 x 2\n2 x 4\n1 1/2 x 2\n1 x 4\n1/2 x 4',
+  dies: '1 x 12\n1 x 10\n2 x 8\n2 x 6\n2 x 4\n2 x 3\n4 x 2\n2 x 1 1/2\n4 x 1\n4 x 1/2',
   endGap: '1/4',
   maxGap: '3/8',
   bedLength: '48',
   allowSeparate: true,
+  diesFormat: DIES_FORMAT,
 };
 const STORAGE_KEY = 'pb-die-planner-v2';
 
@@ -43,7 +46,9 @@ function loadInputs() {
 
   // "?? stored.ge" etc. read entries saved by the earlier version of the page.
   element('folds').value = saved.folds;
-  element('dies').value = saved.dies;
+  // Older saves listed dies as size x quantity: swap each entry round.
+  element('dies').value = saved.diesFormat === DIES_FORMAT ? saved.dies
+    : String(saved.dies).replace(/[^,;\n\t]+/g, item => item.replace(/^(\s*)(.*?)\s*([x×*])\s*(\d+)(\s*)$/i, '$1$4 $3 $2$5'));
   element('endGap').value = saved.endGap ?? saved.ge;
   element('maxGap').value = saved.maxGap ?? saved.gm;
   element('bedLength').value = saved.bedLength ?? saved.bed;
@@ -58,6 +63,7 @@ function saveInputs() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       folds: element('folds').value,
       dies: element('dies').value,
+      diesFormat: DIES_FORMAT,
       endGap: element('endGap').value,
       maxGap: element('maxGap').value,
       bedLength: element('bedLength').value,
@@ -79,12 +85,12 @@ function calculateLayout() {
   const bedLength = parseLength(element('bedLength').value);
 
   const problems = [];
-  if (foldList.unreadable.length) problems.push('Could not read fold length: ' + foldList.unreadable.join(', '));
-  if (dieStock.unreadable.length) problems.push('Could not read die entry: ' + dieStock.unreadable.join(', '));
-  if (!dieStock.stock.length && !dieStock.unreadable.length) problems.push('Enter at least one die size.');
-  if (!isFinite(endGap)) problems.push('Enter the end-of-fold gap.');
-  if (!isFinite(maxGap)) problems.push('Enter the max gap in a fold.');
-  if (!isFinite(bedLength)) problems.push('Enter the press brake length.');
+  if (foldList.unreadable.length) problems.push('Could not read break length: ' + foldList.unreadable.join(', '));
+  if (dieStock.unreadable.length) problems.push('Could not read punch entry: ' + dieStock.unreadable.join(', '));
+  if (!dieStock.stock.length && !dieStock.unreadable.length) problems.push('Enter at least one punch size.');
+  if (!isFinite(endGap)) problems.push('Enter the clearance gap minimum.');
+  if (!isFinite(maxGap)) problems.push('Enter the clearance gap maximum.');
+  if (!isFinite(bedLength)) problems.push('Enter the total ram width.');
 
   layout = problems.length
     ? { ok: false, errors: problems }
@@ -132,8 +138,8 @@ function showResults() {
   const railUsed = layout.dies[layout.dies.length - 1].end - layout.dies[0].start;
   const setupCount = layout.folds.filter(fold => fold.parentIndex < 0).length;
   headlineFigures.innerHTML =
-    `<div><b class="big">${layout.totalDies}</b><span>dies</span></div>` +
-    `<div><b class="big">${escapeHtml(formatInches(railUsed))}</b><span>die rail used of ${escapeHtml(formatInches(layout.bedLength))}</span></div>` +
+    `<div><b class="big">${layout.totalDies}</b><span>punches</span></div>` +
+    `<div><b class="big">${escapeHtml(formatInches(railUsed))}</b><span>of ram used of ${escapeHtml(formatInches(layout.bedLength))}</span></div>` +
     `<div><b class="big">${setupCount}</b><span>${setupCount > 1 ? 'separate setups' : 'setup, all nested'}</span></div>`;
 
   // Which fold lengths end at each position, to label the gaps.
@@ -173,7 +179,7 @@ function showResults() {
       const gapWidth = item.end - item.start;
       const endingHere = foldEndsBetween(item.start, item.end);
       const gapText = gapWidth < 1e-6 ? 'butted, no gap' : 'gap ' + escapeHtml(formatInches(gapWidth));
-      const foldText = endingHere.length ? ' · ' + escapeHtml(endingHere.map(formatInches).join(', ')) + ' fold end' : '';
+      const foldText = endingHere.length ? ' · ' + escapeHtml(endingHere.map(formatInches).join(', ')) + ' break end' : '';
       sheetRows += `<tr class="gap"><td></td><td colspan="3">${gapText}${foldText}</td></tr>`;
     }
   });
@@ -184,23 +190,23 @@ function showResults() {
     `<tr><td><b>${escapeHtml(formatInches(fold.length))}</b></td><td class="n">${fold.count}</td>` +
     `<td class="n">${escapeHtml(formatInches(fold.span))}</td>` +
     `<td class="n">${escapeHtml(formatInches(fold.start))}</td><td class="n">${escapeHtml(formatInches(fold.end))}</td>` +
-    `<td>${fold.parentLength ? escapeHtml(formatInches(fold.parentLength)) : 'bed'}</td></tr>`).join('');
+    `<td>${fold.parentLength ? escapeHtml(formatInches(fold.parentLength)) : 'ram'}</td></tr>`).join('');
 
-  results.innerHTML = `<section class="panel"><h2>Dies to pull from the rack</h2><div class="pull">${pullCards}</div>
+  results.innerHTML = `<section class="panel"><h2>Punches to pull</h2><div class="pull">${pullCards}</div>
   <div class="cols"><div><div class="drawhead"><h2 style="margin:0">Setup sheet, left to right</h2><button type="button" id="copySheet">Copy sheet</button></div>
-  <div class="scroll"><table><thead><tr><th class="n">#</th><th>Die</th><th class="n">From</th><th class="n">To</th></tr></thead><tbody>${sheetRows}</tbody></table></div><p class="note" id="copyStatus"></p></div>
-  <div><h2>Where each fold goes</h2><div class="scroll"><table><thead><tr><th>Fold</th><th class="n">Qty</th><th class="n">On bed</th><th class="n">Left gap center</th><th class="n">Right gap center</th><th>Inside</th></tr></thead><tbody>${foldRows}</tbody></table></div>
-  <p class="note">Folds are measured between the centers of their end gaps, so each fold takes up its length plus one end-of-fold gap (${escapeHtml(formatInches(layout.endGap))}) on the bed: half a gap, the fold, half a gap. Left and right positions are the gap centers. Ends of nested folds fall in gaps inside the larger fold.</p></div></div></section>`;
+  <div class="scroll"><table><thead><tr><th class="n">#</th><th>Punch</th><th class="n">From</th><th class="n">To</th></tr></thead><tbody>${sheetRows}</tbody></table></div><p class="note" id="copyStatus"></p></div>
+  <div><h2>Where each break goes</h2><div class="scroll"><table><thead><tr><th>Break</th><th class="n">Qty</th><th class="n">On ram</th><th class="n">Left gap center</th><th class="n">Right gap center</th><th>Inside</th></tr></thead><tbody>${foldRows}</tbody></table></div>
+  <p class="note">Breaks are measured between the centers of their clearance gaps, so each break takes up its length plus one clearance gap minimum (${escapeHtml(formatInches(layout.endGap))}) on the ram: half a gap, the break, half a gap. Left and right positions are the gap centers. Ends of nested breaks fall in gaps inside the larger break.</p></div></div></section>`;
 
   // "Copy sheet" puts a plain-text version on the clipboard.
   element('copySheet').onclick = () => {
-    const lines = ['Die setup (' + layout.totalDies + ' dies), positions from left end of bed'];
+    const lines = ['Punch setup (' + layout.totalDies + ' punches), positions from left end of ram'];
     let number = 0;
     layout.sequence.forEach(item => lines.push(item.type === 'die'
-      ? `${++number}. ${formatInches(item.size)} die  ${formatInches(item.start)} to ${formatInches(item.end)}`
+      ? `${++number}. ${formatInches(item.size)} punch  ${formatInches(item.start)} to ${formatInches(item.end)}`
       : `   gap ${formatInches(item.end - item.start)}`));
-    lines.push('', 'Folds (end gap center to end gap center):');
-    foldsLongestFirst.forEach(fold => lines.push(`${formatInches(fold.length)}${fold.count > 1 ? ' x' + fold.count : ''}: ${formatInches(fold.start)} to ${formatInches(fold.end)} (${formatInches(fold.span)} on bed)`));
+    lines.push('', 'Breaks (clearance gap center to clearance gap center):');
+    foldsLongestFirst.forEach(fold => lines.push(`${formatInches(fold.length)}${fold.count > 1 ? ' x' + fold.count : ''}: ${formatInches(fold.start)} to ${formatInches(fold.end)} (${formatInches(fold.span)} on ram)`));
     navigator.clipboard.writeText(lines.join('\n')).then(
       () => { element('copyStatus').textContent = 'Copied.'; },
       () => { element('copyStatus').textContent = 'Copy was blocked by the browser.'; });

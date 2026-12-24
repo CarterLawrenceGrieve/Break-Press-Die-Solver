@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <html lang="en">
 <!--
-  Press brake die planner. Open this file in a browser; keep the css and js
+  Closing bend punch calculator. Open this file in a browser; keep the css and js
   folders next to it.
   index.html         the input form, the drawing panel and an empty results area
   css/styles.css     layout, colours and type
-  js/solver/*.js     reads lengths and finds the die layout (no page code)
-  js/ui/drawing.js   draws the front view of the die rail
+  js/solver/*.js     reads lengths and finds the punch layout (no page code)
+  js/ui/drawing.js   draws the front view of the ram rail
   js/ui/page.js      reads the form, calls the solver, shows the results
   The scripts are plain files loaded in order at the bottom of this page, so
   it works opened straight from disk with no server or build step.
@@ -23,26 +23,26 @@
 <header>
   <div>
     <h1>Closing Bend Punch Calculator</h1>
-    <p>Enter your closing bend lengths and the punch sizes available.  Results: one punch arrangement where each end of every break lands in a clearance gap, using as few punches as possible.</p>
+    <p>Enter your closing bend lengths and the punch sizes available.  Results: one punch arrangement where both ends of each break land in a clearance gap, using as few punches as possible.</p>
   </div>
   <div class="figs" id="headlineFigures" aria-live="polite"></div>
 </header>
 <main>
   <form class="panel" id="inputForm" onsubmit="return false">
+    <label for="bedLength">Total Ram Width</label>
+    <small>Total room on the ram for all punches and gaps.</small>
+    <input id="bedLength" inputmode="decimal">
     <label for="folds">Closing Bend Lengths</label>
-    <textarea id="folds" spellcheck="false"></textarea>
     <small>Inches, separated by commas or new lines. Fractions work: 12 3/4, 5/8.</small>
+    <textarea id="folds" spellcheck="false"></textarea>
     <label for="dies">Punches in stock</label>
+    <small>Quantity x size, one per line or comma separated, such as 3 x 4 for three 4" punches. A size on its own counts as unlimited.</small>
     <textarea id="dies" spellcheck="false" style="min-height:150px"></textarea>
-    <small>Size x quantity, one per line or comma separated, such as 4 x 3. A size with no quantity counts as unlimited.</small>
     <div class="row">
       <div><label for="endGap">Clearance Gap Minimum</label><input id="endGap" inputmode="decimal"></div>
       <div><label for="maxGap">Clearance Gap Maximum</label><input id="maxGap" inputmode="decimal"></div>
     </div>
-    <label for="bedLength">Total Ram Width</label>
-    <input id="bedLength" inputmode="decimal">
-    <small>Total room on the bed for all punches and gaps.</small>
-    <label class="chk" for="allowSeparate"><input type="checkbox" id="allowSeparate" checked>Allow side-by-side setups when a fold won't nest</label>
+    <label class="chk" for="allowSeparate"><input type="checkbox" id="allowSeparate" checked>Allow side-by-side setups when a break won't nest</label>
     <div class="tools">
       <button type="button" id="loadExample">Load example rail</button>
       <button type="button" id="clearInputs">Clear rail</button>
@@ -51,12 +51,12 @@
     <details>
       <summary>How the plan is built</summary>
       <ul class="rules">
-        <li>Each fold is measured from the center of one end gap to the center of the other, so a fold of length X with end-of-fold gap Y takes up Y/2 + X + Y/2 on the bed. Its dies stay within X.</li>
-        <li>Every fold end sits inside a gap, at least half the end-of-fold gap clear of the dies on each side.</li>
-        <li>Every gap under a fold is no wider than the max gap, including the gap where a smaller fold's end lands.</li>
-        <li>Smaller folds nest inside larger ones and can be placed anywhere along them; folds of the same length share one span.</li>
-        <li>It never uses more of a die size than you have in stock. Among all nestings it picks the fewest dies, then the fewest separate setups. The whole setup is centred on the bed.</li>
-        <li>Slack is spread across the gaps between dies inside a span, so end gaps stay at the end-of-fold size where possible.</li>
+        <li>Each break is measured from the center of one clearance gap to the center of the other, so a break of length X with clearance gap minimum Y takes up Y/2 + X + Y/2 on the ram. Its punches stay within X.</li>
+        <li>Every break end sits inside a clearance gap, at least half the clearance gap minimum clear of the punches on each side.</li>
+        <li>Every gap under a break is no wider than the clearance gap maximum, including the gap where a smaller break's end lands.</li>
+        <li>Smaller breaks nest inside larger ones and can be placed anywhere along them; breaks of the same length share one span.</li>
+        <li>It never uses more of a punch size than you have in stock. Among all nestings it picks the fewest punches, then the fewest separate setups. The setup starts at the left end of the ram (0").</li>
+        <li>Slack is spread across the gaps between punches inside a span, so clearance gaps at break ends stay at the minimum size where possible.</li>
       </ul>
     </details>
   </form>
@@ -65,12 +65,12 @@
       <div class="drawhead">
         <h2 style="margin:0">Ram Rail</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <div class="seg"><button type="button" id="zoomSetup" aria-pressed="true">Setup</button><button type="button" id="zoomBed" aria-pressed="false">Whole bed</button></div>
-          <div class="seg"><button type="button" id="showDecimals" aria-pressed="true">0.25"</button><button type="button" id="showFractionsButton" aria-pressed="false">1/4"</button></div>
+          <div class="seg"><button type="button" id="zoomSetup" aria-pressed="true">Setup</button><button type="button" id="zoomBed" aria-pressed="false">Total Ram</button></div>
+          <div class="seg"><button type="button" id="showDecimals" aria-pressed="true">Decimal</button><button type="button" id="showFractionsButton" aria-pressed="false">Fraction</button></div>
         </div>
       </div>
-      <div class="scroll" id="drawingScroller"><svg id="drawing" role="img" aria-label="Die arrangement drawing"></svg></div>
-      <div class="legend"><span><i style="background:var(--steel)"></i>Punch</span><span><i style="background:var(--gap)"></i>Clearance Gap</span><span><i style="background:var(--fold)"></i>Break Length</span><span>Positions are measured from the left end of the bed.</span></div>
+      <div class="scroll" id="drawingScroller"><svg id="drawing" role="img" aria-label="Punch arrangement drawing"></svg></div>
+      <div class="legend"><span><i style="background:var(--steel)"></i>Punch</span><span><i style="background:var(--gap)"></i>Clearance Gap</span><span><i style="background:var(--fold)"></i>Break Length</span><span>Positions are measured from the left end of the ram.</span></div>
     </section>
     <div id="results"></div>
   </div>

@@ -22,7 +22,7 @@ main{display:grid;grid-template-columns:330px minmax(0,1fr);gap:20px;padding:12p
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:18px}
 form label{display:block;font-weight:600;margin:14px 0 4px}
 form label:first-child{margin-top:0}
-form small{display:block;color:var(--mute);font-size:13px;margin-top:3px}
+form small{display:block;color:var(--mute);font-size:13px;margin:0 0 6px}
 input,textarea{font:16px Barlow,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:10px;width:100%}
 textarea{min-height:76px;resize:vertical}
 input:focus-visible,textarea:focus-visible,button:focus-visible{outline:3px solid var(--fold);outline-offset:1px}

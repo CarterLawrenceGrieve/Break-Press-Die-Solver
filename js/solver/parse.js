@@ -53,8 +53,8 @@ function parseFoldList(text) {
   return { values, unreadable };
 }
 
-// Reads the dies in stock. Each item is "size x quantity", such as "4 x 3".
-// A size with no quantity counts as unlimited (Infinity). The same size
+// Reads the dies in stock. Each item is "quantity x size", such as "3 x 4"
+// for three 4" dies. A size with no quantity counts as unlimited (Infinity). The same size
 // listed twice has its quantities added together.
 // Returns { stock: [{ size, quantity }...], unreadable: [...] }.
 function parseDieStock(text) {
@@ -66,10 +66,10 @@ function parseDieStock(text) {
 
     let sizeText = item;
     let quantity = Infinity;
-    const quantityMatch = item.match(/^(.*?)\s*[x×*]\s*(\d+)$/i);
+    const quantityMatch = item.match(/^(\d+)\s*[x×*]\s*(.+)$/i);
     if (quantityMatch) {
-      sizeText = quantityMatch[1];
-      quantity = Number(quantityMatch[2]);
+      quantity = Number(quantityMatch[1]);
+      sizeText = quantityMatch[2];
     }
 
     const size = parseLength(sizeText);
