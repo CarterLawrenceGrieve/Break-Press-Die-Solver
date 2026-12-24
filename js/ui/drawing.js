@@ -1,7 +1,7 @@
 // =====================================================================
 // Page script part 1 of 2: the drawing, a front view of the die rail.
 // Uses the page state (layout, zoomMode) and helpers (element,
-// escapeHtml) from page.js, which index.html loads right after this file.
+// escapeHtml, breakLabel) from page.js, which index.html loads right after this file.
 // =====================================================================
 
 // ---------------------------------------------------------------------
@@ -133,30 +133,35 @@ function drawDieRail() {
     }
   }
 
-  // Each fold: a dimension line with end ticks. fold.start and fold.end are
-  // the centres of its end gaps, so the fold itself (its typed length) runs
-  // from half an end gap inside each of them. The solid line and ticks show
-  // the fold length; a thin line carries on to each gap centre, where a
-  // dashed line drops down into the gap.
+  // Each fold: a dimension line with end ticks across its outside length.
+  // fold.start and fold.end are the centrelines of the metal at its ends,
+  // half the thickness in from the outside, and each sits in the centre of
+  // its gap. At each end the metal is drawn as a shaded outline, the full
+  // thickness wide, with a dashed centreline running down into the gap.
+  const METAL_BOTTOM = DIE_TOP + 22;
   layout.folds.forEach((fold, position) => {
     const y = TOP + (levelCount - 1 - levels[position]) * ROW_HEIGHT + 16;
-    const leftCentre = toX(fold.start);
-    const rightCentre = toX(fold.end);
-    const left = toX(fold.start + layout.endGap / 2);
-    const right = toX(fold.end - layout.endGap / 2);
-    for (const x of [leftCentre, rightCentre]) {
-      svgContent += `<line x1="${x}" x2="${x}" y1="${y}" y2="${DIE_TOP - 6}" stroke="var(--fold)" stroke-dasharray="3 3"/>`;
+    const thickness = fold.thickness || 0;
+    const left = toX(fold.start - thickness / 2);
+    const right = toX(fold.end + thickness / 2);
+    const metalWidth = Math.max(2, thickness * pixelsPerInch);
+    for (const centre of [toX(fold.start), toX(fold.end)]) {
+      if (thickness > 0) {
+        svgContent += `<rect x="${centre - metalWidth / 2}" y="${y}" width="${metalWidth}" height="${METAL_BOTTOM - y}" fill="var(--fold)" fill-opacity=".25" stroke="var(--fold)" stroke-width="1"/>`;
+      }
+      svgContent += `<line x1="${centre}" x2="${centre}" y1="${y}" y2="${METAL_BOTTOM}" stroke="var(--fold)" stroke-dasharray="3 3"/>`;
     }
-    svgContent += `<line x1="${leftCentre}" x2="${rightCentre}" y1="${y}" y2="${y}" stroke="var(--fold)" stroke-width="1" opacity=".7"/>`;
     for (const x of [left, right]) {
       svgContent += `<line x1="${x}" x2="${x}" y1="${y - 7}" y2="${y + 7}" stroke="var(--fold)" stroke-width="2.5"/>`;
     }
     svgContent += `<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="var(--fold)" stroke-width="2.5"/>`;
 
     // Label in the middle of the line, or just past its right end if the line is too short.
-    const label = formatInches(fold.length) + (fold.count > 1 ? ' ×' + fold.count : '');
+    const label = breakLabel(fold.length, thickness) + (fold.count > 1 ? ' ×' + fold.count : '');
     const labelWidth = label.length * 7.2;
-    const labelX = right - left > labelWidth + 16 ? (left + right) / 2 : right + 6 + labelWidth / 2;
+    let labelX = right - left > labelWidth + 16 ? (left + right) / 2 : right + 6 + labelWidth / 2;
+    if (labelX + labelWidth / 2 > width - 2) labelX = left - 6 - labelWidth / 2; // no room on the right
+    labelX = Math.max(labelX, labelWidth / 2 + 2);
     svgContent += `<text class="lbl" x="${labelX}" y="${y - 5}" text-anchor="middle">${escapeHtml(label)}</text>`;
   });
 

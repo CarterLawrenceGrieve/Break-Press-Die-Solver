@@ -17,6 +17,8 @@ const EXAMPLE_INPUTS = {
   endGap: '1/4',
   maxGap: '3/8',
   bedLength: '48',
+  useGauge: true,
+  defaultThickness: '0.06',
   diesFormat: DIES_FORMAT,
 };
 const STORAGE_KEY = 'pb-die-planner-v2';
@@ -24,6 +26,9 @@ const STORAGE_KEY = 'pb-die-planner-v2';
 let layout = null;          // the latest result from solveLayout()
 let zoomMode = 'setup';     // 'setup' fits the folds, 'bed' shows the whole bed
 let recalculateTimer = null;
+
+// A break as text: its length, and its thickness when it has one.
+const breakLabel = (length, thickness) => formatInches(length) + (thickness ? ' @ ' + formatInches(thickness) : '');
 
 // Makes text safe to put inside HTML.
 function escapeHtml(value) {
@@ -51,6 +56,9 @@ function loadInputs() {
   element('endGap').value = saved.endGap ?? saved.ge;
   element('maxGap').value = saved.maxGap ?? saved.gm;
   element('bedLength').value = saved.bedLength ?? saved.bed;
+  element('useGauge').checked = saved.useGauge === true;
+  element('defaultThickness').value = saved.defaultThickness ?? '';
+  updateGaugeFields();
 
   try { showFractions = localStorage.getItem(STORAGE_KEY + '-frac') === '1'; } catch (error) {}
   updateUnitButtons();
@@ -65,6 +73,8 @@ function saveInputs() {
       endGap: element('endGap').value,
       maxGap: element('maxGap').value,
       bedLength: element('bedLength').value,
+      useGauge: element('useGauge').checked,
+      defaultThickness: element('defaultThickness').value,
     }));
   } catch (error) {}
 }
@@ -74,8 +84,19 @@ function saveInputs() {
 // Reading the form and running the solver
 // ---------------------------------------------------------------------
 
+// Shows the thickness fields and help only while "Calculate with gauge?" is checked.
+function updateGaugeFields() {
+  const useGauge = element('useGauge').checked;
+  element('gaugeFields').hidden = !useGauge;
+  element('thicknessHelp').hidden = !useGauge;
+  element('metalLegend').hidden = !useGauge;
+}
+
 function calculateLayout() {
   const foldList = parseFoldList(element('folds').value);
+  const useGauge = element('useGauge').checked;
+  const thicknessText = element('defaultThickness').value.trim();
+  const defaultThickness = useGauge ? parseLength(thicknessText) : 0;
   const dieStock = parseDieStock(element('dies').value);
   const endGap = parseLength(element('endGap').value);
   const maxGap = parseLength(element('maxGap').value);
@@ -88,11 +109,21 @@ function calculateLayout() {
   if (!isFinite(endGap)) problems.push('Enter the clearance gap minimum.');
   if (!isFinite(maxGap)) problems.push('Enter the clearance gap maximum.');
   if (!isFinite(bedLength)) problems.push('Enter the total ram width.');
+  if (useGauge && !thicknessText) problems.push('Enter the default metal thickness (0 for none).');
+  else if (useGauge && !isFinite(defaultThickness)) problems.push('Could not read the default metal thickness.');
+  else if (useGauge && isFinite(endGap) && defaultThickness >= endGap) problems.push(`Default metal thickness must be less than the clearance gap minimum (${formatInches(endGap)}).`);
+
+  // Thickness typed after @ only counts with "Calculate with gauge?" checked.
+  element('thicknessIgnored').hidden = useGauge || !foldList.folds.some(fold => fold.thickness !== null);
+  const breaks = foldList.folds.map(fold => ({
+    length: fold.length,
+    thickness: useGauge ? (fold.thickness ?? defaultThickness) : 0,
+  }));
 
   layout = problems.length
     ? { ok: false, errors: problems }
     : solveLayout({
-        folds: foldList.values,
+        folds: breaks,
         stock: dieStock.stock,
         endGap,
         maxGap,
@@ -138,21 +169,22 @@ function showResults() {
     `<div><b class="big">${escapeHtml(formatInches(railUsed))}</b><span>of ram used of ${escapeHtml(formatInches(layout.bedLength))}</span></div>` +
     `<div><b class="big">${setupCount}</b><span>${setupCount > 1 ? 'separate setups' : 'setup, all nested'}</span></div>`;
 
-  // Which fold lengths end at each position, to label the gaps.
+  // Which breaks end at each position, to label the gaps.
   const foldLengthsEndingAt = {};
   layout.folds.forEach(fold => {
     for (const endPoint of [fold.start, fold.end]) {
       const key = endPoint.toFixed(4);
-      (foldLengthsEndingAt[key] = foldLengthsEndingAt[key] || []).push(fold.length);
+      (foldLengthsEndingAt[key] = foldLengthsEndingAt[key] || []).push(breakLabel(fold.length, fold.thickness));
     }
   });
+  // The break ends in a gap, grouped by position: ends at the same spot share it.
   const foldEndsBetween = (start, end) => {
-    const lengths = [];
+    const groups = [];
     for (const key in foldLengthsEndingAt) {
       const position = Number(key);
-      if (position >= start - 1e-6 && position <= end + 1e-6) lengths.push(...foldLengthsEndingAt[key]);
+      if (position >= start - 1e-6 && position <= end + 1e-6) groups.push({ position, labels: [...new Set(foldLengthsEndingAt[key])] });
     }
-    return [...new Set(lengths)];
+    return groups.sort((a, b) => a.position - b.position).map(group => group.labels);
   };
 
   // Pull list: how many of each size, and how many are in stock.
@@ -175,7 +207,9 @@ function showResults() {
       const gapWidth = item.end - item.start;
       const endingHere = foldEndsBetween(item.start, item.end);
       const gapText = gapWidth < 1e-6 ? 'butted, no gap' : 'gap ' + escapeHtml(formatInches(gapWidth));
-      const foldText = endingHere.length ? ' · ' + escapeHtml(endingHere.map(formatInches).join(', ')) + ' break end' : '';
+      const foldText = endingHere.map(labels => ' · ' + escapeHtml(labels.length > 1
+        ? 'shared by the ' + labels.join(', ') + ' break ends'
+        : labels[0] + ' break end')).join('');
       sheetRows += `<tr class="gap"><td></td><td colspan="3">${gapText}${foldText}</td></tr>`;
     }
   });
@@ -183,16 +217,16 @@ function showResults() {
   // Fold table, longest first.
   const foldsLongestFirst = layout.folds.slice().sort((a, b) => b.length - a.length);
   const foldRows = foldsLongestFirst.map(fold =>
-    `<tr><td><b>${escapeHtml(formatInches(fold.length))}</b></td><td class="n">${fold.count}</td>` +
+    `<tr><td><b>${escapeHtml(breakLabel(fold.length, fold.thickness))}</b></td><td class="n">${fold.count}</td>` +
     `<td class="n">${escapeHtml(formatInches(fold.span))}</td>` +
     `<td class="n">${escapeHtml(formatInches(fold.start))}</td><td class="n">${escapeHtml(formatInches(fold.end))}</td>` +
-    `<td>${fold.parentLength ? escapeHtml(formatInches(fold.parentLength)) : 'ram'}</td></tr>`).join('');
+    `<td>${fold.parentLength ? escapeHtml(breakLabel(fold.parentLength, fold.parentThickness)) : 'ram'}</td></tr>`).join('');
 
   results.innerHTML = `<section class="panel"><h2>Punches to pull</h2><div class="pull">${pullCards}</div>
   <div class="cols"><div><div class="drawhead"><h2 style="margin:0">Setup sheet, left to right</h2><button type="button" id="copySheet">Copy sheet</button></div>
   <div class="scroll"><table><thead><tr><th class="n">#</th><th>Punch</th><th class="n">From</th><th class="n">To</th></tr></thead><tbody>${sheetRows}</tbody></table></div><p class="note" id="copyStatus"></p></div>
-  <div><h2>Where each break goes</h2><div class="scroll"><table><thead><tr><th>Break</th><th class="n">Qty</th><th class="n">On ram</th><th class="n">Left gap center</th><th class="n">Right gap center</th><th>Inside</th></tr></thead><tbody>${foldRows}</tbody></table></div>
-  <p class="note">Breaks are measured between the centers of their clearance gaps, so each break takes up its length plus one clearance gap minimum (${escapeHtml(formatInches(layout.endGap))}) on the ram: half a gap, the break, half a gap. Left and right positions are the gap centers. Ends of nested breaks fall in gaps inside the larger break.</p></div></div></section>`;
+  <div><h2>Where each break goes</h2><div class="scroll"><table><thead><tr><th>Break</th><th class="n">Qty</th><th class="n">Between centers</th><th class="n">Left gap center</th><th class="n">Right gap center</th><th>Inside</th></tr></thead><tbody>${foldRows}</tbody></table></div>
+  <p class="note">Left and right gap centers are where the metal centerline at each end of the break sits, in the exact center of its clearance gap. The centerline is half the metal thickness in from the outside of the break, so the gap centers are the break length minus its thickness apart (Between centers). Ends of nested breaks fall in gaps inside the larger break.</p></div></div></section>`;
 
   // "Copy sheet" puts a plain-text version on the clipboard.
   element('copySheet').onclick = () => {
@@ -201,8 +235,8 @@ function showResults() {
     layout.sequence.forEach(item => lines.push(item.type === 'die'
       ? `${++number}. ${formatInches(item.size)} punch  ${formatInches(item.start)} to ${formatInches(item.end)}`
       : `   gap ${formatInches(item.end - item.start)}`));
-    lines.push('', 'Breaks (clearance gap center to clearance gap center):');
-    foldsLongestFirst.forEach(fold => lines.push(`${formatInches(fold.length)}${fold.count > 1 ? ' x' + fold.count : ''}: ${formatInches(fold.start)} to ${formatInches(fold.end)} (${formatInches(fold.span)} on ram)`));
+    lines.push('', 'Breaks (metal centerline at each gap center):');
+    foldsLongestFirst.forEach(fold => lines.push(`${breakLabel(fold.length, fold.thickness)}${fold.count > 1 ? ' x' + fold.count : ''}: ${formatInches(fold.start)} to ${formatInches(fold.end)} (${formatInches(fold.span)} between centers)`));
     navigator.clipboard.writeText(lines.join('\n')).then(
       () => { element('copyStatus').textContent = 'Copied.'; },
       () => { element('copyStatus').textContent = 'Copy was blocked by the browser.'; });
@@ -216,7 +250,11 @@ function showResults() {
 // Buttons and inputs
 // ---------------------------------------------------------------------
 
-['folds', 'dies', 'endGap', 'maxGap', 'bedLength'].forEach(id => element(id).addEventListener('input', recalculateSoon));
+['folds', 'dies', 'endGap', 'maxGap', 'bedLength', 'defaultThickness'].forEach(id => element(id).addEventListener('input', recalculateSoon));
+element('useGauge').addEventListener('change', () => {
+  updateGaugeFields();
+  calculateLayout();
+});
 
 element('loadExample').onclick = () => {
   try { localStorage.removeItem(STORAGE_KEY); } catch (error) {}

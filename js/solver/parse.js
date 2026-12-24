@@ -26,31 +26,49 @@ function parseLength(text) {
 }
 
 // Reads the list of fold lengths. Items are separated by commas, semicolons,
-// tabs or new lines. "12 x 2" means two folds of 12 inches.
-// Returns { values: [lengths...], unreadable: [items that could not be read] }.
+// tabs or new lines. "12 x 2" means two folds of 12 inches. "27 @ .16"
+// gives that fold its own metal thickness (here 0.16"); the two can be
+// combined, as "27 x 2 @ .16" or "27 @ .16 x 2".
+// Returns { values: [lengths...], folds: [{ length, thickness }...],
+//           unreadable: [items that could not be read] },
+// where thickness is null for folds typed without one.
 function parseFoldList(text) {
   const values = [];
+  const folds = [];
   const unreadable = [];
   for (const piece of String(text).split(/[,;\n\t]+/)) {
     const item = piece.trim();
     if (!item) continue;
 
     let lengthText = item;
-    let repeat = 1;
-    const repeatMatch = item.match(/^(.*?)\s*[x×]\s*(\d+)$/i);
-    if (repeatMatch) {
-      lengthText = repeatMatch[1];
-      repeat = Number(repeatMatch[2]);
+    let thicknessText = null;
+    const atMatch = item.match(/^(.*?)\s*@\s*(.*)$/);
+    if (atMatch) {
+      lengthText = atMatch[1];
+      thicknessText = atMatch[2];
     }
 
+    // "x 2" may follow the length or the thickness.
+    let repeat = 1;
+    const repeatPattern = /^(.*?)\s*[x×]\s*(\d+)$/i;
+    const lengthRepeat = lengthText.match(repeatPattern);
+    const thicknessRepeat = thicknessText === null ? null : thicknessText.match(repeatPattern);
+    if (lengthRepeat) { lengthText = lengthRepeat[1]; repeat = Number(lengthRepeat[2]); }
+    else if (thicknessRepeat) { thicknessText = thicknessRepeat[1]; repeat = Number(thicknessRepeat[2]); }
+
     const length = parseLength(lengthText);
-    if (isFinite(length) && length > 0) {
-      for (let i = 0; i < repeat; i++) values.push(length);
+    const thickness = thicknessText === null ? null : parseLength(thicknessText);
+    const thicknessReadable = thickness === null || (isFinite(thickness) && thickness >= 0);
+    if (isFinite(length) && length > 0 && thicknessReadable) {
+      for (let i = 0; i < repeat; i++) {
+        values.push(length);
+        folds.push({ length, thickness });
+      }
     } else {
       unreadable.push(item);
     }
   }
-  return { values, unreadable };
+  return { values, folds, unreadable };
 }
 
 // Reads the dies in stock. Each item is "quantity x size", such as "3 x 4"

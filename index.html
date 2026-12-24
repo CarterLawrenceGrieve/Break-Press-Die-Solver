@@ -32,9 +32,16 @@
     <label for="bedLength">Total Ram Width</label>
     <small>Total room on the ram for all punches and gaps.</small>
     <input id="bedLength" inputmode="decimal">
+    <label class="chk" for="useGauge"><input type="checkbox" id="useGauge">Calculate with gauge?</label>
+    <div id="gaugeFields" hidden>
+      <label for="defaultThickness">Default metal thickness</label>
+      <small>Inches. Used for every bend typed without its own thickness. Must be less than the clearance gap minimum.</small>
+      <input id="defaultThickness" inputmode="decimal">
+    </div>
     <label for="folds">Closing Bend Lengths</label>
-    <small>Inches, separated by commas or new lines. Fractions work: 12 3/4, 5/8.</small>
+    <small>Outside lengths in inches, separated by commas or new lines. Fractions work: 12 3/4, 5/8.<span id="thicknessHelp" hidden> To give one bend its own metal thickness, add @ and the thickness: 27 @ .16.</span></small>
     <textarea id="folds" spellcheck="false"></textarea>
+    <p class="note" id="thicknessIgnored" hidden>Thickness after @ is ignored until "Calculate with gauge?" is checked.</p>
     <label for="dies">Punches in stock</label>
     <small>Quantity x size, one per line or comma separated, such as 3 x 4 for three 4" punches. A size on its own counts as unlimited.</small>
     <textarea id="dies" spellcheck="false" style="min-height:150px"></textarea>
@@ -50,12 +57,12 @@
     <details>
       <summary>How the plan is built</summary>
       <ul class="rules">
-        <li>Each break is measured from the center of one clearance gap to the center of the other, so a break of length X with clearance gap minimum Y takes up Y/2 + X + Y/2 on the ram. Its punches stay within X.</li>
-        <li>Every break end sits inside a clearance gap, at least half the clearance gap minimum clear of the punches on each side.</li>
-        <li>Every gap under a break is no wider than the clearance gap maximum, including the gap where a smaller break's end lands.</li>
-        <li>Smaller breaks nest inside larger ones and can be placed anywhere along them; breaks of the same length share one span.</li>
+        <li>Break lengths are outside lengths. The centerline of the metal at each end is half the thickness in from the end, so a break of length X and thickness T has its gap centers X − T apart (exactly X apart with no thickness, or with "Calculate with gauge?" unchecked).</li>
+        <li>The metal centerline at every break end sits in the exact center of its own clearance gap. That gap is at least the clearance gap minimum wide and at most the maximum; where it is wider than the minimum, it opens by the same amount on both sides.</li>
+        <li>Every gap under a break is no wider than the clearance gap maximum. At the outside ends of a setup, the nearest punch is between half the minimum and half the maximum from the metal centerline.</li>
+        <li>Smaller breaks nest inside larger ones and can be placed anywhere along them; breaks of the same length and thickness share one span. Break ends from different breaks share a gap only when they land at exactly the same spot.</li>
         <li>It never uses more of a punch size than you have in stock. It picks the fewest punches first. When two layouts use the same number of punches, it picks the one with fewer separate setups, so breaks nest inside each other unless setting them side by side saves punches. The setup starts at the left end of the ram (0").</li>
-        <li>Slack is spread across the gaps between punches inside a span, so clearance gaps at break ends stay at the minimum size where possible.</li>
+        <li>Slack is spread across the gaps between punches inside a span, so clearance gaps at break ends stay at the minimum size unless opening them saves punches.</li>
       </ul>
     </details>
   </form>
@@ -69,7 +76,7 @@
         </div>
       </div>
       <div class="scroll" id="drawingScroller"><svg id="drawing" role="img" aria-label="Punch arrangement drawing"></svg></div>
-      <div class="legend"><span><i style="background:var(--steel)"></i>Punch</span><span><i style="background:var(--gap)"></i>Clearance Gap</span><span><i style="background:var(--fold)"></i>Break Length</span><span>Positions are measured from the left end of the ram.</span></div>
+      <div class="legend"><span><i style="background:var(--steel)"></i>Punch</span><span><i style="background:var(--gap)"></i>Clearance Gap</span><span><i style="background:var(--fold)"></i>Break Length</span><span id="metalLegend" hidden><i style="background:var(--fold);opacity:.35"></i>Metal thickness (dashed line: its centerline, at the gap center)</span><span>Positions are measured from the left end of the ram.</span></div>
     </section>
     <div id="results"></div>
   </div>
