@@ -136,25 +136,41 @@ function drawDieRail() {
   // Each fold: a dimension line with end ticks across its outside length.
   // fold.start and fold.end are the centrelines of the metal at its ends,
   // half the thickness in from the outside, and each sits in the centre of
-  // its gap. At each end the metal is drawn as a shaded outline, the full
-  // thickness wide, with a dashed centreline running down into the gap.
+  // its gap. With a thickness, the metal itself is drawn in brown around the
+  // line: a band along the length and a leg down at each end into its gap,
+  // each the metal's thickness wide (at least 5px, so it can be seen). The
+  // dashed line down each leg is the metal's centreline.
   const METAL_BOTTOM = DIE_TOP + 22;
+  const SMALLEST_METAL = 5;
   layout.folds.forEach((fold, position) => {
     const y = TOP + (levelCount - 1 - levels[position]) * ROW_HEIGHT + 16;
     const thickness = fold.thickness || 0;
-    const left = toX(fold.start - thickness / 2);
-    const right = toX(fold.end + thickness / 2);
-    const metalWidth = Math.max(2, thickness * pixelsPerInch);
-    for (const centre of [toX(fold.start), toX(fold.end)]) {
-      if (thickness > 0) {
-        svgContent += `<rect x="${centre - metalWidth / 2}" y="${y}" width="${metalWidth}" height="${METAL_BOTTOM - y}" fill="var(--fold)" fill-opacity=".25" stroke="var(--fold)" stroke-width="1"/>`;
-      }
-      svgContent += `<line x1="${centre}" x2="${centre}" y1="${y}" y2="${METAL_BOTTOM}" stroke="var(--fold)" stroke-dasharray="3 3"/>`;
+    const ends = [toX(fold.start), toX(fold.end)];
+    // The outside ends, where the ticks go: the outer edges of the metal as
+    // drawn (half the drawn thickness out from each centreline), so the ticks
+    // line up with the brown even when it is drawn wider than true scale.
+    const half = thickness > 0 ? Math.max(SMALLEST_METAL, thickness * pixelsPerInch) / 2 : 0;
+    const left = ends[0] - half;
+    const right = ends[1] + half;
+    if (thickness > 0) {
+      // One outline: down the left leg, along the band, down the right leg.
+      const [leftCentre, rightCentre] = ends;
+      const outline = [
+        [leftCentre - half, METAL_BOTTOM], [leftCentre - half, y - half], [rightCentre + half, y - half], [rightCentre + half, METAL_BOTTOM],
+        [rightCentre - half, METAL_BOTTOM], [rightCentre - half, y + half], [leftCentre + half, y + half], [leftCentre + half, METAL_BOTTOM],
+      ].map(([x, yy]) => x.toFixed(1) + ',' + yy.toFixed(1)).join(' ');
+      svgContent += `<polygon points="${outline}" fill="var(--metal)"/>`;
     }
-    for (const x of [left, right]) {
-      svgContent += `<line x1="${x}" x2="${x}" y1="${y - 7}" y2="${y + 7}" stroke="var(--fold)" stroke-width="2.5"/>`;
+    for (const centre of ends) {
+      svgContent += `<line x1="${centre}" x2="${centre}" y1="${y}" y2="${METAL_BOTTOM}" stroke="var(--fold)" stroke-width="1" stroke-dasharray="3 3"/>`;
     }
-    svgContent += `<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="var(--fold)" stroke-width="2.5"/>`;
+    // Ticks are 2px wide; with metal, move each 1px inward so its outer
+    // edge is flush with the outer edge of the brown.
+    const tickInset = thickness > 0 ? 1 : 0;
+    for (const x of [left + tickInset, right - tickInset]) {
+      svgContent += `<line x1="${x}" x2="${x}" y1="${y - 7}" y2="${y + 7}" stroke="var(--fold)" stroke-width="2"/>`;
+    }
+    svgContent += `<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="var(--fold)" stroke-width="${thickness > 0 ? 1 : 2.5}"/>`;
 
     // Label in the middle of the line, or just past its right end if the line is too short.
     const label = breakLabel(fold.length, thickness) + (fold.count > 1 ? ' ×' + fold.count : '');

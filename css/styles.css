@@ -4,7 +4,7 @@
    COLOUR white sheet and stone ground, graphite ink, steel dies, signal orange for folds, safety yellow for end gaps
    TYPE Barlow Condensed for titles and figures + Barlow for text
    LAYOUT laptop: inputs column left, drawing and sheet right; phone: title, drawing, inputs, sheet */
-:root{color-scheme:light dark;--bg:light-dark(#e9e7e2,#141618);--panel:light-dark(#ffffff,#1d2023);--ink:light-dark(#16191c,#eceae6);--mute:light-dark(#5b6168,#a3a9b0);--line:light-dark(#d3d0c9,#33383d);--steel:light-dark(#8d969e,#7d868e);--steel2:light-dark(#b9c0c6,#a7afb6);--steeld:light-dark(#5e666d,#4c535a);--fold:light-dark(#d9480f,#ff7a3d);--gap:light-dark(#ffd400,#e0b800);--rail:light-dark(#2a2f34,#0b0c0d)}
+:root{color-scheme:light dark;--bg:light-dark(#e9e7e2,#141618);--panel:light-dark(#ffffff,#1d2023);--ink:light-dark(#16191c,#eceae6);--mute:light-dark(#5b6168,#a3a9b0);--line:light-dark(#d3d0c9,#33383d);--steel:light-dark(#8d969e,#7d868e);--steel2:light-dark(#b9c0c6,#a7afb6);--steeld:light-dark(#5e666d,#4c535a);--fold:light-dark(#d9480f,#ff7a3d);--gap:light-dark(#ffd400,#e0b800);--metal:light-dark(#8b5a2b,#a8703f);--rail:light-dark(#2a2f34,#0b0c0d)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
