@@ -1,114 +1,53 @@
 <!DOCTYPE html>
 <html lang="en">
 <!--
-  Press brake die planner. Keep index.html, solver.js and ui.js in the same folder.
-  1. <style>   layout, colours and type
-  2. <body>    the input form, the drawing panel and an empty results area
-  3. solver.js  reads lengths and finds the die layout (no page code)
-  4. ui.js      page script: reads the form, calls the solver, draws the results
+  Press brake die planner. Open this file in a browser; keep the css and js
+  folders next to it.
+  index.html         the input form, the drawing panel and an empty results area
+  css/styles.css     layout, colours and type
+  js/solver/*.js     reads lengths and finds the die layout (no page code)
+  js/ui/drawing.js   draws the front view of the die rail
+  js/ui/page.js      reads the form, calls the solver, shows the results
+  The scripts are plain files loaded in order at the bottom of this page, so
+  it works opened straight from disk with no server or build step.
 -->
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Press Brake Die Planner</title>
+<title>Closing Bend Punch Calculator</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
-<style>
-/* VOICE work tool for the shop floor: exact, calm, readable at arm's length
-   IDEA the operator's setup sheet pinned beside the press, with a front elevation of the die rail
-   PICTURE the bed drawn to scale: steel die blocks, gaps, and each fold as a dimension line landing in its gaps
-   COLOUR white sheet and stone ground, graphite ink, steel dies, signal orange for folds, safety yellow for end gaps
-   TYPE Barlow Condensed for titles and figures + Barlow for text
-   LAYOUT laptop: inputs column left, drawing and sheet right; phone: title, drawing, inputs, sheet */
-:root{color-scheme:light dark;--bg:light-dark(#e9e7e2,#141618);--panel:light-dark(#ffffff,#1d2023);--ink:light-dark(#16191c,#eceae6);--mute:light-dark(#5b6168,#a3a9b0);--line:light-dark(#d3d0c9,#33383d);--steel:light-dark(#8d969e,#7d868e);--steel2:light-dark(#b9c0c6,#a7afb6);--steeld:light-dark(#5e666d,#4c535a);--fold:light-dark(#d9480f,#ff7a3d);--gap:light-dark(#ffd400,#e0b800);--rail:light-dark(#2a2f34,#0b0c0d)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
-h1,h2,.big{font-family:"Barlow Condensed",Barlow,sans-serif;letter-spacing:-.01em;line-height:1.05;margin:0}
-h1{font-size:clamp(32px,4.5vw,46px);text-wrap:balance}
-h2{font-size:24px;margin-bottom:10px}
-header{padding:24px max(4vw,16px) 8px;display:flex;flex-wrap:wrap;gap:12px 32px;align-items:end;justify-content:space-between}
-header p{margin:6px 0 0;color:var(--mute);max-width:60ch}
-.figs{display:flex;flex-wrap:wrap;gap:8px 28px}
-.figs div{white-space:nowrap}
-.figs .big{font-size:40px;display:block}
-.figs span{color:var(--mute);font-size:14px}
-main{display:grid;grid-template-columns:330px minmax(0,1fr);gap:20px;padding:12px max(4vw,16px) 40px;align-items:start}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:18px}
-form label{display:block;font-weight:600;margin:14px 0 4px}
-form label:first-child{margin-top:0}
-form small{display:block;color:var(--mute);font-size:13px;margin-top:3px}
-input,textarea{font:16px Barlow,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:10px;width:100%}
-textarea{min-height:76px;resize:vertical}
-input:focus-visible,textarea:focus-visible,button:focus-visible{outline:3px solid var(--fold);outline-offset:1px}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.chk{display:flex;gap:10px;align-items:center;font-weight:500!important}
-.chk input{width:22px;height:22px;accent-color:var(--fold)}
-button{font:600 15px Barlow,sans-serif;min-height:44px;padding:0 16px;border-radius:4px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
-button:hover{border-color:var(--ink)}
-button[aria-pressed=true]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
-.tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
-.out{display:grid;gap:20px}
-.drawhead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center;margin-bottom:8px}
-.seg{display:flex;gap:0}
-.seg button{border-radius:0}.seg button:first-child{border-radius:4px 0 0 4px}.seg button:last-child{border-radius:0 4px 4px 0;margin-left:-1px}
-.scroll{overflow-x:auto}
-#drawing{display:block}
-#drawing text{font:600 13px Barlow,sans-serif;fill:var(--ink)}
-#drawing .lbl{paint-order:stroke;stroke:var(--panel);stroke-width:4px}
-.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mute);margin-top:8px}
-.legend i{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:6px;border-radius:2px}
-.err{border-left:4px solid var(--fold);padding:12px 14px;background:var(--panel);border-radius:4px}
-.cols{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px;align-items:start}
-table{border-collapse:collapse;width:100%;font-size:15px}
-th{text-align:left;font-weight:600;color:var(--mute);font-size:13px;border-bottom:2px solid var(--ink);padding:6px 8px}
-td{border-bottom:1px solid var(--line);padding:7px 8px;font-variant-numeric:tabular-nums;white-space:nowrap}
-td.n,th.n{text-align:right}
-tr.gap td{color:var(--mute);font-size:14px;padding-block:3px;border-bottom-style:dashed}
-.chip{display:inline-block;padding:2px 9px;border-radius:3px;background:var(--steel2);color:#16191c;font-weight:600}
-.pull{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-bottom:18px}
-.pull div{border:1px solid var(--line);border-radius:4px;padding:8px 10px}
-.pull .big{font-size:28px}
-.pull span{color:var(--mute);font-size:14px}
-details{margin-top:4px}
-summary{cursor:pointer;font-weight:600;min-height:32px}
-.rules{color:var(--mute);font-size:15px;margin:8px 0 0;padding-left:20px}
-.note{font-size:13px;color:var(--mute);margin-top:8px}
-@media(max-width:1100px){.cols{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}.out{order:-1}}
-@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.figs .big{font-size:32px}}
-</style>
+<link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
 <header>
   <div>
-    <h1>Press brake die planner</h1>
-    <p>Enter your folds and the die sizes on the rack. You get one die arrangement where every fold end lands in a gap, using as few dies as possible.</p>
+    <h1>Closing Bend Punch Calculator</h1>
+    <p>Enter your closing bend lengths and the punch sizes available.  Results: one punch arrangement where each end of every break lands in a clearance gap, using as few punches as possible.</p>
   </div>
   <div class="figs" id="headlineFigures" aria-live="polite"></div>
 </header>
 <main>
   <form class="panel" id="inputForm" onsubmit="return false">
-    <label for="folds">Fold lengths</label>
+    <label for="folds">Closing Bend Lengths</label>
     <textarea id="folds" spellcheck="false"></textarea>
     <small>Inches, separated by commas or new lines. Fractions work: 12 3/4, 5/8.</small>
-    <label for="dies">Dies in stock</label>
+    <label for="dies">Punches in stock</label>
     <textarea id="dies" spellcheck="false" style="min-height:150px"></textarea>
     <small>Size x quantity, one per line or comma separated, such as 4 x 3. A size with no quantity counts as unlimited.</small>
     <div class="row">
-      <div><label for="endGap">End-of-fold gap</label><input id="endGap" inputmode="decimal"></div>
-      <div><label for="maxGap">Max gap in a fold</label><input id="maxGap" inputmode="decimal"></div>
+      <div><label for="endGap">Clearance Gap Minimum</label><input id="endGap" inputmode="decimal"></div>
+      <div><label for="maxGap">Clearance Gap Maximum</label><input id="maxGap" inputmode="decimal"></div>
     </div>
-    <label for="bedLength">Press brake length</label>
+    <label for="bedLength">Total Ram Width</label>
     <input id="bedLength" inputmode="decimal">
-    <small>Total room on the bed for all dies and folds.</small>
+    <small>Total room on the bed for all punches and gaps.</small>
     <label class="chk" for="allowSeparate"><input type="checkbox" id="allowSeparate" checked>Allow side-by-side setups when a fold won't nest</label>
     <div class="tools">
-      <button type="button" id="loadExample">Load example</button>
-      <button type="button" id="clearInputs">Clear</button>
+      <button type="button" id="loadExample">Load example rail</button>
+      <button type="button" id="clearInputs">Clear rail</button>
     </div>
-    <p class="note">Opens with sample folds and dies. Replace them with yours; your entries are remembered in this browser.</p>
+    <p class="note">Opens with sample breaks and punches. Replace them with yours; your entries are remembered in this browser.</p>
     <details>
       <summary>How the plan is built</summary>
       <ul class="rules">
@@ -124,19 +63,27 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
   <div class="out" id="out">
     <section class="panel">
       <div class="drawhead">
-        <h2 style="margin:0">Front view of the die rail</h2>
+        <h2 style="margin:0">Ram Rail</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <div class="seg"><button type="button" id="zoomSetup" aria-pressed="true">Setup</button><button type="button" id="zoomBed" aria-pressed="false">Whole bed</button></div>
           <div class="seg"><button type="button" id="showDecimals" aria-pressed="true">0.25"</button><button type="button" id="showFractionsButton" aria-pressed="false">1/4"</button></div>
         </div>
       </div>
       <div class="scroll" id="drawingScroller"><svg id="drawing" role="img" aria-label="Die arrangement drawing"></svg></div>
-      <div class="legend"><span><i style="background:var(--steel)"></i>Die</span><span><i style="background:var(--gap)"></i>Gap where a fold ends</span><span><i style="background:var(--fold)"></i>Fold length (thin line runs on to the end gap centers)</span><span>Positions are measured from the left end of the bed.</span></div>
+      <div class="legend"><span><i style="background:var(--steel)"></i>Punch</span><span><i style="background:var(--gap)"></i>Clearance Gap</span><span><i style="background:var(--fold)"></i>Break Length</span><span>Positions are measured from the left end of the bed.</span></div>
     </section>
     <div id="results"></div>
   </div>
 </main>
-<script src="solver.js"></script>
-<script src="ui.js"></script>
+<script src="js/solver/parse.js"></script>
+<script src="js/solver/format.js"></script>
+<script src="js/solver/die-tables.js"></script>
+<script src="js/solver/nesting.js"></script>
+<script src="js/solver/stock.js"></script>
+<script src="js/solver/placement.js"></script>
+<script src="js/solver/check.js"></script>
+<script src="js/solver/solve.js"></script>
+<script src="js/ui/drawing.js"></script>
+<script src="js/ui/page.js"></script>
 </body>
 </html>

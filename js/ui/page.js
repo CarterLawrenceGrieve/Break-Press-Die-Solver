@@ -1,10 +1,11 @@
 // =====================================================================
-// Page script: reads the inputs, runs the solver (solver.js) and shows
-// the results as a drawing, a pull list, a setup sheet and a fold table.
+// Page script part 2 of 2: reads the inputs, runs the solver
+// (js/solver/) and shows the results as a pull list, a setup sheet and a
+// fold table. The drawing itself is in drawing.js.
 // Data flow:  inputs -> calculateLayout() -> solveLayout() -> showResults()
 //                                                        -> drawDieRail()
 // =====================================================================
-{
+
 const element = id => document.getElementById(id);
 
 // Sample values shown the first time the page opens.
@@ -110,179 +111,6 @@ function updateUnitButtons() {
   element('showFractionsButton').setAttribute('aria-pressed', showFractions);
 }
 
-
-// ---------------------------------------------------------------------
-// Helpers for the drawing
-// ---------------------------------------------------------------------
-
-// How many levels of smaller folds each fold contains. A fold with nothing
-// inside it is level 0; its line is drawn lowest, just above the dies.
-function nestingLevels() {
-  const levels = [];
-  const childrenOf = layout.folds.map(() => []);
-  const positionOfIndex = {};
-  layout.folds.forEach((fold, position) => { positionOfIndex[fold.index] = position; });
-  layout.folds.forEach((fold, position) => {
-    if (fold.parentIndex >= 0) childrenOf[positionOfIndex[fold.parentIndex]].push(position);
-  });
-  const levelOf = position => {
-    if (levels[position] === undefined) {
-      levels[position] = childrenOf[position].length ? 1 + Math.max(...childrenOf[position].map(levelOf)) : 0;
-    }
-    return levels[position];
-  };
-  layout.folds.forEach((fold, position) => levelOf(position));
-  return levels;
-}
-
-// The gap around each fold end, as [left edge, right edge], for the yellow
-// highlight. Uses the neighbouring die edges when they are close enough.
-function gapsAtFoldEnds() {
-  const gaps = [];
-  const alreadyDone = new Set();
-  for (const fold of layout.folds) {
-    for (const endPoint of [fold.start, fold.end]) {
-      const key = endPoint.toFixed(4);
-      if (alreadyDone.has(key)) continue; // several folds can share one end
-      alreadyDone.add(key);
-
-      let nearestDieEndOnLeft = -1e9;
-      let nearestDieStartOnRight = 1e9;
-      for (const die of layout.dies) {
-        if (die.end <= endPoint + 1e-9) nearestDieEndOnLeft = Math.max(nearestDieEndOnLeft, die.end);
-        if (die.start >= endPoint - 1e-9) nearestDieStartOnRight = Math.min(nearestDieStartOnRight, die.start);
-      }
-      const left = nearestDieEndOnLeft > -1e9 && endPoint - nearestDieEndOnLeft <= layout.maxGap + 1e-9
-        ? nearestDieEndOnLeft : endPoint - layout.endGap / 2;
-      const right = nearestDieStartOnRight < 1e9 && nearestDieStartOnRight - endPoint <= layout.maxGap + 1e-9
-        ? nearestDieStartOnRight : endPoint + layout.endGap / 2;
-      gaps.push([left, right]);
-    }
-  }
-  return gaps;
-}
-
-
-// ---------------------------------------------------------------------
-// The drawing: a front view of the die rail, built as SVG
-// ---------------------------------------------------------------------
-
-function drawDieRail() {
-  const svg = element('drawing');
-  const availableWidth = Math.max(280, element('drawingScroller').clientWidth);
-
-  if (!layout || !layout.ok) {
-    svg.setAttribute('width', availableWidth);
-    svg.setAttribute('height', 120);
-    svg.innerHTML = `<text x="12" y="64" fill="currentColor">No arrangement to draw yet.</text>`;
-    return;
-  }
-
-  // Which stretch of the bed to show, in inches.
-  const leftmostFoldEnd = Math.min(...layout.folds.map(fold => fold.start));
-  const rightmostFoldEnd = Math.max(...layout.folds.map(fold => fold.end));
-  let viewStart, viewEnd;
-  if (zoomMode === 'setup') {
-    const padding = Math.max(0.75, (rightmostFoldEnd - leftmostFoldEnd) * 0.03);
-    viewStart = leftmostFoldEnd - padding;
-    viewEnd = rightmostFoldEnd + padding;
-  } else {
-    viewStart = 0;
-    viewEnd = layout.bedLength;
-  }
-
-  // Inches to pixels. In "Setup" view, never smaller than 9 px per inch
-  // (the drawing scrolls sideways instead).
-  const MARGIN = 14;
-  let pixelsPerInch = (availableWidth - 2 * MARGIN) / (viewEnd - viewStart);
-  if (zoomMode === 'setup') pixelsPerInch = Math.max(pixelsPerInch, 9);
-  const width = Math.round((viewEnd - viewStart) * pixelsPerInch + 2 * MARGIN);
-  const toX = inches => MARGIN + (inches - viewStart) * pixelsPerInch;
-
-  // Vertical layout: fold lines on top (one row per nesting level), then
-  // the dies, the rail and the ruler.
-  const levels = nestingLevels();
-  const levelCount = Math.max(...levels) + 1;
-  const ROW_HEIGHT = 30;
-  const TOP = 8;
-  const DIE_TOP = TOP + levelCount * ROW_HEIGHT + 14;
-  const DIE_HEIGHT = 56;
-  const RAIL_TOP = DIE_TOP + DIE_HEIGHT;
-  const height = RAIL_TOP + 14 + 38;
-
-  let svgContent = '';
-
-  // The rail the dies sit on (only where the bed actually is).
-  const railStart = toX(Math.max(0, viewStart));
-  const railEnd = toX(Math.min(layout.bedLength, viewEnd));
-  svgContent += `<rect x="${railStart}" y="${RAIL_TOP}" width="${railEnd - railStart}" height="12" fill="var(--rail)"/>`;
-
-  // Yellow bands for the gaps where folds end.
-  for (const [left, right] of gapsAtFoldEnds()) {
-    svgContent += `<rect x="${toX(left)}" y="${DIE_TOP - 6}" width="${Math.max(2, (right - left) * pixelsPerInch)}" height="${DIE_HEIGHT + 6}" fill="var(--gap)" opacity=".85"/>`;
-  }
-
-  // Each die: a steel block with a light top edge and a dark bottom edge.
-  for (const die of layout.dies) {
-    const x = toX(die.start);
-    const dieWidth = die.size * pixelsPerInch;
-    svgContent += `<rect x="${x}" y="${DIE_TOP}" width="${dieWidth}" height="${DIE_HEIGHT}" fill="var(--steel)"/>`;
-    svgContent += `<rect x="${x}" y="${DIE_TOP}" width="${dieWidth}" height="5" fill="var(--steel2)"/>`;
-    svgContent += `<rect x="${x}" y="${DIE_TOP + DIE_HEIGHT - 6}" width="${dieWidth}" height="6" fill="var(--steeld)"/>`;
-
-    // Size label: across the die if it fits, else turned on its side, else none.
-    const label = formatInches(die.size);
-    const labelWidth = label.length * 7.2 + 6;
-    if (dieWidth >= labelWidth) {
-      svgContent += `<text x="${x + dieWidth / 2}" y="${DIE_TOP + DIE_HEIGHT / 2 + 5}" text-anchor="middle" style="fill:#16191c">${escapeHtml(label)}</text>`;
-    } else if (dieWidth >= 15 && labelWidth < DIE_HEIGHT) {
-      svgContent += `<text transform="translate(${x + dieWidth / 2 + 5},${DIE_TOP + DIE_HEIGHT / 2}) rotate(-90)" text-anchor="middle" style="fill:#16191c">${escapeHtml(label)}</text>`;
-    }
-  }
-
-  // Each fold: a dimension line with end ticks. fold.start and fold.end are
-  // the centres of its end gaps, so the fold itself (its typed length) runs
-  // from half an end gap inside each of them. The solid line and ticks show
-  // the fold length; a thin line carries on to each gap centre, where a
-  // dashed line drops down into the gap.
-  layout.folds.forEach((fold, position) => {
-    const y = TOP + (levelCount - 1 - levels[position]) * ROW_HEIGHT + 16;
-    const leftCentre = toX(fold.start);
-    const rightCentre = toX(fold.end);
-    const left = toX(fold.start + layout.endGap / 2);
-    const right = toX(fold.end - layout.endGap / 2);
-    for (const x of [leftCentre, rightCentre]) {
-      svgContent += `<line x1="${x}" x2="${x}" y1="${y}" y2="${DIE_TOP - 6}" stroke="var(--fold)" stroke-dasharray="3 3"/>`;
-    }
-    svgContent += `<line x1="${leftCentre}" x2="${rightCentre}" y1="${y}" y2="${y}" stroke="var(--fold)" stroke-width="1" opacity=".7"/>`;
-    for (const x of [left, right]) {
-      svgContent += `<line x1="${x}" x2="${x}" y1="${y - 7}" y2="${y + 7}" stroke="var(--fold)" stroke-width="2.5"/>`;
-    }
-    svgContent += `<line x1="${left}" x2="${right}" y1="${y}" y2="${y}" stroke="var(--fold)" stroke-width="2.5"/>`;
-
-    // Label in the middle of the line, or just past its right end if the line is too short.
-    const label = formatInches(fold.length) + (fold.count > 1 ? ' ×' + fold.count : '');
-    const labelWidth = label.length * 7.2;
-    const labelX = right - left > labelWidth + 16 ? (left + right) / 2 : right + 6 + labelWidth / 2;
-    svgContent += `<text class="lbl" x="${labelX}" y="${y - 5}" text-anchor="middle">${escapeHtml(label)}</text>`;
-  });
-
-  // Ruler: tick spacing chosen so labels are at least 56 px apart.
-  const TICK_STEPS = [0.25, 0.5, 1, 2, 3, 6, 12, 24, 48];
-  const tickStep = TICK_STEPS.find(step => step * pixelsPerInch >= 56) || 48;
-  const rulerTop = RAIL_TOP + 14;
-  const firstTick = Math.ceil(Math.max(0, viewStart) / tickStep) * tickStep;
-  for (let inches = firstTick; inches <= Math.min(layout.bedLength, viewEnd) + 1e-9; inches += tickStep) {
-    const x = toX(inches);
-    svgContent += `<line x1="${x}" x2="${x}" y1="${rulerTop}" y2="${rulerTop + 7}" stroke="var(--mute)"/>`;
-    svgContent += `<text x="${x}" y="${rulerTop + 24}" text-anchor="middle" style="fill:var(--mute);font-weight:500">${escapeHtml(formatInches(Number(inches.toFixed(4))))}</text>`;
-  }
-
-  svg.setAttribute('width', width);
-  svg.setAttribute('height', height);
-  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  svg.innerHTML = svgContent;
-}
 
 
 // ---------------------------------------------------------------------
@@ -426,4 +254,3 @@ drawingResizeWatcher.observe(element('drawingScroller'));
 // Start up.
 loadInputs();
 calculateLayout();
-}
