@@ -106,6 +106,20 @@ function solveLayout(input) {
     gridStep = candidateStep;
     if (longestFold / candidateStep <= 6000) break;
   }
+  // A coarser grid gives exactly the same answers when it divides every
+  // fold, die and gap: every length the solver works with is a sum or
+  // difference of those inputs. So the step grows to the largest one that
+  // divides them all (1/8" for inputs typed in 1/8", 0.05" for 0.3 and
+  // 0.55), which makes the tables below much smaller and the solver much
+  // faster. 1/16000" is the finest unit tried: it holds both 1/128" and
+  // 0.001" exactly.
+  const FINEST_UNIT = 16000;
+  const inputSteps = [...folds.map(fold => fold.length), ...dieSizes, endGap, maxGap].map(value => value * FINEST_UNIT);
+  if (inputSteps.every(steps => Math.abs(steps - Math.round(steps)) < 1e-6)) {
+    const greatestCommonDivisor = (a, b) => (b ? greatestCommonDivisor(b, a % b) : a);
+    const commonStep = inputSteps.map(Math.round).reduce(greatestCommonDivisor) / FINEST_UNIT;
+    if (commonStep > gridStep) gridStep = commonStep;
+  }
   const gridSize = Math.ceil(longestFold / gridStep + TOLERANCE) + 2; // number of grid positions
   // Gaps are rounded the safe way: the end gap up, the max gap down.
   const endGapSteps = Math.ceil(endGap / gridStep - 1e-6);
@@ -146,7 +160,9 @@ function solveLayout(input) {
 
   // --- Run it, retrying without shared gaps if the first try fails ------
   let result = findLayout(true);
-  if (result && (result.stockFail || result.problems.length)) {
+  // A stock search that ran out of time is not retried: the retry searches
+  // fewer layouts, so it would only use up the same time again.
+  if (result && !result.timedOut && (result.stockFail || result.problems.length)) {
     const retry = findLayout(false);
     if (retry && !retry.stockFail && !retry.problems.length) result = retry;
   }
@@ -176,7 +192,7 @@ function solveLayout(input) {
     if (!input.isInnerCheck && impossibleFolds.length) {
       reasons.push(`No combination of the listed punches fits break ${impossibleFolds.map(fold => formatInches(fold.length)).join(', ')}: its punches must total no more than the break length, and no less than the break length plus ${formatInches(endGap)} minus ${formatInches(maxGap)} per punch. Try adding a smaller punch size.`);
     } else {
-      reasons.push('These breaks cannot all be nested and fitted on the ram with the listed punches. Try adding smaller punch sizes, a wider ram, or allowing separate setups.');
+      reasons.push('These breaks cannot all be nested and fitted on the ram with the listed punches. Try adding smaller punch sizes or a wider ram.');
     }
     return { ok: false, errors: reasons };
   }
@@ -184,7 +200,7 @@ function solveLayout(input) {
   // Both tries broke a rule. This happens when three or more fold ends would
   // have to crowd into one gap, which makes that gap too wide.
   if (result.problems.length) {
-    return { ok: false, errors: ['These breaks cannot all be nested with the listed punches without a gap wider than the clearance gap maximum (' + result.problems[0] + '). Try adding smaller punch sizes, a wider ram, or allowing separate setups.'] };
+    return { ok: false, errors: ['These breaks cannot all be nested with the listed punches without a gap wider than the clearance gap maximum (' + result.problems[0] + '). Try adding smaller punch sizes or a wider ram.'] };
   }
 
   // --- The finished layout ------------------------------------------------

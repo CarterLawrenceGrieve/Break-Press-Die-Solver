@@ -6,7 +6,7 @@
 // Only when quantities were given. Each fold's own leftover length S
 // needs a set of dies with D + endGap <= S <= D + n * maxGap (the
 // stretches can share out the slack, so only the totals matter).
-// Nestings are tried cheapest first, and for each one a search picks a
+// Nestings are tried fewest dies first, then fewest setups, and for each one a search picks a
 // set of dies for every fold without using more than are in stock.
 //
 // "workableNestings" comes from findBestNesting(). Returns
@@ -79,10 +79,11 @@ function fitToStock(setup, tables, workableNestings) {
     return options;
   }
 
-  const nestingsCheapestFirst = [...workableNestings.values()].sort((a, b) => a.dieCount - b.dieCount || a.setups - b.setups);
+  // Fewest dies first, then fewest separate setups (nest on a tie).
+  const nestingsBestFirst = [...workableNestings.values()].sort((a, b) => a.dieCount - b.dieCount || a.setups - b.setups);
   let bestWithinStock = null;
 
-  for (const nesting of nestingsCheapestFirst) {
+  for (const nesting of nestingsBestFirst) {
     // Stop once no remaining nesting can beat what we already have.
     if (bestWithinStock && (nesting.dieCount > bestWithinStock.dieCount ||
         (nesting.dieCount === bestWithinStock.dieCount && nesting.setups >= bestWithinStock.setups))) break;

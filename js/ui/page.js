@@ -17,7 +17,6 @@ const EXAMPLE_INPUTS = {
   endGap: '1/4',
   maxGap: '3/8',
   bedLength: '48',
-  allowSeparate: true,
   diesFormat: DIES_FORMAT,
 };
 const STORAGE_KEY = 'pb-die-planner-v2';
@@ -52,7 +51,6 @@ function loadInputs() {
   element('endGap').value = saved.endGap ?? saved.ge;
   element('maxGap').value = saved.maxGap ?? saved.gm;
   element('bedLength').value = saved.bedLength ?? saved.bed;
-  element('allowSeparate').checked = (saved.allowSeparate ?? saved.sep) !== false;
 
   try { showFractions = localStorage.getItem(STORAGE_KEY + '-frac') === '1'; } catch (error) {}
   updateUnitButtons();
@@ -67,7 +65,6 @@ function saveInputs() {
       endGap: element('endGap').value,
       maxGap: element('maxGap').value,
       bedLength: element('bedLength').value,
-      allowSeparate: element('allowSeparate').checked,
     }));
   } catch (error) {}
 }
@@ -100,7 +97,6 @@ function calculateLayout() {
         endGap,
         maxGap,
         bedLength,
-        allowSeparate: element('allowSeparate').checked,
       });
   saveInputs();
   showResults();
@@ -221,7 +217,6 @@ function showResults() {
 // ---------------------------------------------------------------------
 
 ['folds', 'dies', 'endGap', 'maxGap', 'bedLength'].forEach(id => element(id).addEventListener('input', recalculateSoon));
-element('allowSeparate').addEventListener('change', calculateLayout);
 
 element('loadExample').onclick = () => {
   try { localStorage.removeItem(STORAGE_KEY); } catch (error) {}

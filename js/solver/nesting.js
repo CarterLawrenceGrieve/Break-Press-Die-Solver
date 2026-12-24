@@ -51,6 +51,7 @@ function findBestNesting(setup, tables) {
         workableNestings.set(key, { dieCount, setups: setupsOnBed, parentOf: parentOf.slice(), ownLengthLeft: ownLengthLeft.slice() });
       }
     }
+    // Fewest dies first, then fewest separate setups (nest on a tie).
     if (!bestNesting || dieCount < bestNesting.dieCount || (dieCount === bestNesting.dieCount && setupsOnBed < bestNesting.setups)) {
       bestNesting = { dieCount, setups: setupsOnBed, parentOf: parentOf.slice() };
     }

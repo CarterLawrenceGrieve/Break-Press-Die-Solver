@@ -45,6 +45,20 @@ function buildDieTables(setup) {
   const maximumDieCount = Math.min(1500, Math.floor(gridSize / smallestDieSteps) + 2);
   const largestTotalAtOrBelow = new Int32Array(gridSize);
 
+  // The split tables of step 6 are filled in the same loop (see there).
+  // A stretch with no dies can be 0 long (two fold ends at one spot) or,
+  // with allowEmptyStretches, up to maxGap - endGap.
+  const MAX_STRETCHES = 4;
+  const IMPOSSIBLE = 1e9;
+  const longestEmptyStretch = allowEmptyStretches ? Math.max(0, maxGapSteps - endGapSteps) : 0;
+  const fewestForSplit = [null, null];
+  for (let stretchCount = 2; stretchCount <= MAX_STRETCHES; stretchCount++) {
+    const table = new Int32Array(gridSize).fill(IMPOSSIBLE);
+    // Every stretch empty: no dies at all.
+    for (let total = 0; total < gridSize && total <= stretchCount * longestEmptyStretch; total++) table[total] = 0;
+    fewestForSplit.push(table);
+  }
+
   for (let dieCount = 1; dieCount <= maximumDieCount; dieCount++) {
     const lastDieForTotal = new Int8Array(gridSize).fill(-1);
     const reachableNow = new Uint8Array(gridSize);
@@ -86,6 +100,27 @@ function buildDieTables(setup) {
         stillUnsolved++;
       }
     }
+    // Split tables: S split into k stretches, j of them empty, can be
+    // covered by n dies of total D when
+    //   n >= k - j   and   D + (k - j) * endGap  <=  S  <=  D + n * maxGap + j * longestEmptyStretch
+    // (each stretch's own range adds up to this range, and the dies can be
+    // shared out between the stretches in any way). As above, the largest
+    // reachable total under the upper limit on D is the one to test.
+    for (let stretchCount = 2; stretchCount <= MAX_STRETCHES; stretchCount++) {
+      const table = fewestForSplit[stretchCount];
+      for (let total = 0; total < gridSize; total++) {
+        if (table[total] < IMPOSSIBLE) continue;
+        let solved = false;
+        for (let empty = Math.max(0, stretchCount - dieCount); empty < stretchCount && !solved; empty++) {
+          const room = total - (stretchCount - empty) * endGapSteps;
+          if (room < 0) continue;
+          const dieTotal = largestTotalAtOrBelow[room];
+          solved = dieTotal >= 0 && dieTotal >= total - dieCount * maxGapSteps - empty * longestEmptyStretch;
+        }
+        if (solved) table[total] = dieCount;
+        else stillUnsolved++;
+      }
+    }
     reachableBefore = reachableNow;
     if (!stillUnsolved) break;
   }
@@ -110,46 +145,39 @@ function buildDieTables(setup) {
   // after them. fewestForSplit[k][S] = fewest dies when S grid steps are
   // split into k stretches. It is capped at 4 stretches; any further
   // stretches have length 0, meaning folds touch and share a gap.
-  const MAX_STRETCHES = 4;
-  const fewestForSplit = [null];
-  const firstStretchOfSplit = [null];
+  // The tables for 2 to 4 stretches were filled in during step 5.
   const coverableStretches = [];
   for (let stretch = 0; stretch < gridSize; stretch++) if (fewestDies[stretch] >= 0) coverableStretches.push(stretch);
-  const IMPOSSIBLE = 1e9;
   fewestForSplit[1] = Int32Array.from(fewestDies, count => (count < 0 ? IMPOSSIBLE : count));
 
-  // Built only when first needed, from the table with one stretch fewer.
   function splitTable(stretchCount) {
-    if (fewestForSplit[stretchCount]) return fewestForSplit[stretchCount];
-    const fewerStretches = splitTable(stretchCount - 1);
-    const table = new Int32Array(gridSize).fill(IMPOSSIBLE);
-    const firstStretch = new Int32Array(gridSize);
-    for (let total = 0; total < gridSize; total++) {
-      let bestCount = IMPOSSIBLE;
-      let bestFirst = 0;
-      const evenShare = total / stretchCount; // on ties, prefer an even split
-      for (const first of coverableStretches) {
-        if (first > total) break;
-        const count = fewestDies[first] + fewerStretches[total - first];
-        if (count < bestCount || (count === bestCount && Math.abs(first - evenShare) < Math.abs(bestFirst - evenShare))) {
-          bestCount = count;
-          bestFirst = first;
-        }
+    return fewestForSplit[stretchCount];
+  }
+
+  // The first stretch of the best split of "total" into k stretches: the
+  // one that keeps the fewest dies, preferring an even split on ties.
+  // Worked out only for the lengths the layout actually uses.
+  function firstStretchOfSplit(stretchCount, total) {
+    const fewerStretches = fewestForSplit[stretchCount - 1];
+    let bestCount = IMPOSSIBLE;
+    let bestFirst = 0;
+    const evenShare = total / stretchCount;
+    for (const first of coverableStretches) {
+      if (first > total) break;
+      const count = fewestDies[first] + fewerStretches[total - first];
+      if (count < bestCount || (count === bestCount && Math.abs(first - evenShare) < Math.abs(bestFirst - evenShare))) {
+        bestCount = count;
+        bestFirst = first;
       }
-      table[total] = bestCount;
-      firstStretch[total] = bestFirst;
     }
-    fewestForSplit[stretchCount] = table;
-    firstStretchOfSplit[stretchCount] = firstStretch;
-    return table;
+    return bestFirst;
   }
 
   // Reads back the stretch lengths (in grid steps) behind a split.
   function stretchesOfSplit(stretchCount, total) {
     const stretches = [];
     while (stretchCount > 1) {
-      splitTable(stretchCount);
-      const first = firstStretchOfSplit[stretchCount][total];
+      const first = firstStretchOfSplit(stretchCount, total);
       stretches.push(first);
       total -= first;
       stretchCount--;

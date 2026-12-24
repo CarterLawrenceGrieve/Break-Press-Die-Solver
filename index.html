@@ -42,7 +42,6 @@
       <div><label for="endGap">Clearance Gap Minimum</label><input id="endGap" inputmode="decimal"></div>
       <div><label for="maxGap">Clearance Gap Maximum</label><input id="maxGap" inputmode="decimal"></div>
     </div>
-    <label class="chk" for="allowSeparate"><input type="checkbox" id="allowSeparate" checked>Allow side-by-side setups when a break won't nest</label>
     <div class="tools">
       <button type="button" id="loadExample">Load example rail</button>
       <button type="button" id="clearInputs">Clear rail</button>
@@ -55,7 +54,7 @@
         <li>Every break end sits inside a clearance gap, at least half the clearance gap minimum clear of the punches on each side.</li>
         <li>Every gap under a break is no wider than the clearance gap maximum, including the gap where a smaller break's end lands.</li>
         <li>Smaller breaks nest inside larger ones and can be placed anywhere along them; breaks of the same length share one span.</li>
-        <li>It never uses more of a punch size than you have in stock. Among all nestings it picks the fewest punches, then the fewest separate setups. The setup starts at the left end of the ram (0").</li>
+        <li>It never uses more of a punch size than you have in stock. It picks the fewest punches first. When two layouts use the same number of punches, it picks the one with fewer separate setups, so breaks nest inside each other unless setting them side by side saves punches. The setup starts at the left end of the ram (0").</li>
         <li>Slack is spread across the gaps between punches inside a span, so clearance gaps at break ends stay at the minimum size where possible.</li>
       </ul>
     </details>
