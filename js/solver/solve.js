@@ -234,10 +234,65 @@ function solveLayout(input) {
     const impossibleFolds = folds.filter(fold => !foldWorksAlone(fold));
     if (impossibleFolds.length) {
       reasons.push(`No combination of the listed punches fits break ${impossibleFolds.map(nameOf).join(', ')}. Its metal centerlines must sit in the centers of its end gaps, each gap at least ${formatInches(endGap)} and at most ${formatInches(maxGap)} wide, with gaps between punches no wider than ${formatInches(maxGap)}. Try adding a smaller punch size.`);
+    } else if (input.isInnerCheck) {
+      reasons.push('These breaks cannot all be fitted together.');
     } else {
-      reasons.push('These breaks cannot all be nested and fitted on the ram with the listed punches. Try adding smaller punch sizes or a wider ram.');
+      reasons.push(explainWhyBreaksDoNotFit());
     }
     return { ok: false, errors: reasons };
+  }
+
+  // Every break works on its own, but not all together: try to say why.
+  // This only runs after a failure, so it may take a little time.
+  function explainWhyBreaksDoNotFit() {
+    // (a) Breaks that must each be a setup of their own. A break sits inside
+    // a longer one only if each of its ends either lands exactly on the
+    // longer break's end (sharing that gap) or far enough in for punches to
+    // fit between: at least one punch plus the clearance gap minimum. The two
+    // ends' offsets add up to the difference in spans, so a difference that
+    // is more than 0 but less than that can never nest, however many breaks
+    // sit in between. A break that cannot nest inside any longer break must
+    // sit directly on the ram, and those breaks side by side take up the sum
+    // of their spans.
+    const smallestStretch = endGap + Math.min(...dieSizes);
+    const tooClose = difference => difference > TOLERANCE && difference < smallestStretch - TOLERANCE;
+    const onTheirOwn = [];  // [{ fold, closest: the nearest longer break, or null for the longest }]
+    folds.forEach((fold, position) => {
+      const longer = folds.filter((other, otherPosition) => otherPosition !== position && other.span >= fold.span - TOLERANCE &&
+        (other.span > fold.span + TOLERANCE || otherPosition < position));
+      if (longer.every(other => tooClose(other.span - fold.span))) {
+        const closest = longer.reduce((best, other) => (!best || other.span < best.span ? other : best), null);
+        onTheirOwn.push({ fold, closest });
+      }
+    });
+    const widthNeeded = onTheirOwn.reduce((sum, { fold }) => sum + fold.span, 0);
+    if (onTheirOwn.length > 1 && widthNeeded > bedLength + TOLERANCE) {
+      const names = onTheirOwn.map(({ fold }) => nameOf(fold));
+      const listed = names.length === 2 ? names.join(' and ') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+      const closeness = onTheirOwn.filter(({ closest }) => closest).map(({ fold, closest }) =>
+        `${nameOf(fold)} is only ${formatInches(closest.span - fold.span)} shorter between gap centers than ${nameOf(closest)}`);
+      return `Breaks ${listed} cannot nest inside each other, and side by side they need ${formatInches(widthNeeded)} of ram (between gap centers), but the ram is ${formatInches(bedLength)}. ` +
+        `${closeness.join('; ')}. A nested break's ends must either share the larger break's gaps exactly or sit at least ${formatInches(smallestStretch)} in (the smallest punch plus the clearance gap minimum). ` +
+        `Use a ram at least ${formatInches(widthNeeded)} wide, or change one of these lengths.`;
+    }
+
+    // (b) Add the breaks one at a time, longest first, until they stop
+    // fitting, to name the break that tips it over. Punch stock is left out:
+    // this failure is about the lengths, not the stock. Capped in time.
+    const deadline = Date.now() + 3000;
+    const expanded = fold => Array.from({ length: fold.count }, () => ({ length: fold.length, thickness: fold.thickness }));
+    for (let count = 2; count <= foldCount && Date.now() < deadline; count++) {
+      const attempt = solveLayout({ folds: folds.slice(0, count).flatMap(expanded), dies: dieSizes, endGap, maxGap, bedLength, allowSeparate, isInnerCheck: true });
+      if (!attempt.ok) {
+        const before = folds.slice(0, count - 1).map(nameOf);
+        const breaker = nameOf(folds[count - 1]);
+        return `${before.length === 1 ? 'Break ' + before[0] + ' fits on its own' : 'Breaks ' + before.join(', ') + ' fit on the ram together'}, but adding ${breaker} makes it impossible to nest and fit them with the listed punches. ` +
+          `Try changing ${breaker}, adding smaller punch sizes, or a wider ram.`;
+      }
+    }
+
+    // (c) Nothing more specific found.
+    return 'These breaks cannot all be nested and fitted on the ram with the listed punches. Try adding smaller punch sizes or a wider ram.';
   }
 
   // The layout broke a rule (the final check found a problem).
