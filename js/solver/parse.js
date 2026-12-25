@@ -1,5 +1,5 @@
 // =====================================================================
-// Solver part 1 of 7: reading what the user typed
+// Solver part 1 of 8: reading what the user typed
 // Turns the text in the form into numbers. No page code here.
 // =====================================================================
 
@@ -29,11 +29,10 @@ function parseLength(text) {
 // tabs or new lines. "12 x 2" means two folds of 12 inches. "27 @ .16"
 // gives that fold its own metal thickness (here 0.16"); the two can be
 // combined, as "27 x 2 @ .16" or "27 @ .16 x 2".
-// Returns { values: [lengths...], folds: [{ length, thickness }...],
+// Returns { folds: [{ length, thickness }...],
 //           unreadable: [items that could not be read] },
 // where thickness is null for folds typed without one.
 function parseFoldList(text) {
-  const values = [];
   const folds = [];
   const unreadable = [];
   for (const piece of String(text).split(/[,;\n\t]+/)) {
@@ -60,15 +59,12 @@ function parseFoldList(text) {
     const thickness = thicknessText === null ? null : parseLength(thicknessText);
     const thicknessReadable = thickness === null || (isFinite(thickness) && thickness >= 0);
     if (isFinite(length) && length > 0 && thicknessReadable) {
-      for (let i = 0; i < repeat; i++) {
-        values.push(length);
-        folds.push({ length, thickness });
-      }
+      for (let i = 0; i < repeat; i++) folds.push({ length, thickness });
     } else {
       unreadable.push(item);
     }
   }
-  return { values, folds, unreadable };
+  return { folds, unreadable };
 }
 
 // Reads the dies in stock. Each item is "quantity x size", such as "3 x 4"

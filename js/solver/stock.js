@@ -1,173 +1,162 @@
 // =====================================================================
-// Solver part 5 of 7: staying within the dies in stock (step 8)
+// Solver part 5 of 8: staying within the dies in stock
 // =====================================================================
 
-// ----- Step 8: stay within the dies in stock -------------------------
-// Only when quantities were given. Each fold's own leftover length S is
-// covered by a set of n dies (total D) shared over m stretches of dies
-// (m is at most the number of stretches the fold has: one more than the
-// smaller folds inside it). It fits when
-//       D + m * endGap  <=  S  <=  D + m * endGap + (n - m) * maxGap
-// (the gap at each fold end stays at exactly the end gap, so the fold end
-// sits in its centre; the slack goes into the gaps between dies). A fold
-// with widened end gaps (see nesting.js) must use every stretch.
-// Nestings are tried fewest dies first, then fewest setups. Each is tried
-// with the widenings found in step 7 and with none, and for each a search
-// picks a set of dies for every fold without using more than are in stock.
+// Used only when quantities were given. For one nesting it picks a set of
+// dies for every fold, smallest folds first, without using more of a size
+// than there are. Lengths are kept as ranges: once a fold's dies are picked,
+// its inside and outside can be anything between two limits, because the
+// gaps between dies and the end gaps can stretch (see nesting.js for what
+// inside and outside mean).
 //
-// "workableNestings" comes from findBestNesting(). Returns
-// { stockFail: true, timedOut } when nothing fits the stock, otherwise
-//   { bestNesting: { dieCount, setups, parentOf, widening }, chosenDiesByFold }
-// where each chosen die set has { sizes, total, stretchesInUse }.
-function fitToStock(setup, tables, workableNestings) {
-  const { folds, foldCount, dieSizes, quantityAvailable, gridStep, gridSize, endGap, maxGap } = setup;
-  const { fewestDies, IMPOSSIBLE } = tables;
+// "onPlan({ dieCount, groupsOf, sharesOf, sizesOf })" is called for every complete
+// pick; it returns the most dies the next one may use (so only better ones
+// are looked for), or -1 to stop.
+//
+// A gap shared by several folds has one width, but the ranges of those folds
+// are worked out separately, so now and then a pick cannot be positioned.
+// With "wideShared" every shared gap at a fold's end is taken to be maxGap
+// wide, which avoids that but misses layouts that need it narrower.
+function createStockSearch(setup, tables, outOfTime) {
+  const { folds, foldCount, dieSizes, quantityAvailable, maxGap, outerGap, unit, unitSteps } = setup;
+  const { leastInRange, IMPOSSIBLE } = tables;
+  const EPSILON = 1e-9;
+  const MOST_SETS = 400;
+  const smallestDie = dieSizes[dieSizes.length - 1];
 
-  const deadline = Date.now() + 4000; // give up after about 4 seconds
-  let callCount = 0;
-  let timedOut = false;
-  function outOfTime() {
-    if ((++callCount & 1023) === 0 && Date.now() > deadline) timedOut = true;
-    return timedOut;
-  }
-
-  // Quick check: all the stock laid end to end, with every gap at its
-  // widest, must at least reach across the longest fold.
-  const totalStockLength = dieSizes.reduce((sum, size, i) => sum + (isFinite(quantityAvailable[i]) ? size * quantityAvailable[i] : 1e9), 0);
-  const totalStockCount = quantityAvailable.reduce((sum, quantity) => sum + quantity, 0);
-  if (totalStockLength + totalStockCount * maxGap < folds[0].span) return { stockFail: true };
-
-  // How many stretches a die set of n dies (total D) can use to cover S:
-  // the preferred count, or 0 if none works. With "useAll" it must be all
-  // k; otherwise two when there are smaller folds (keeps the layout
-  // balanced), else one, else the fewest that work.
-  const fitsWith = (S, n, D, m) => n >= m && D + m * endGap <= S + 1e-9 && S <= D + m * endGap + (n - m) * maxGap + 1e-9;
-  function stretchesToUse(S, n, D, k, useAll) {
-    if (useAll) return fitsWith(S, n, D, k) ? k : 0;
-    if (k >= 2 && fitsWith(S, n, D, 2)) return 2;
-    for (let m = 1; m <= Math.min(k, n); m++) if (fitsWith(S, n, D, m)) return m;
-    return 0;
-  }
-
-  // All die sets (up to 600) that can cover a leftover length, fewest
-  // dies first, then longest total. Remembered for reuse.
-  const dieSetCache = new Map();
-  function dieSetsFor(leftover, stretchCount, useAll) {
-    const cacheKey = leftover.toFixed(5) + '/' + stretchCount + '/' + useAll;
-    if (dieSetCache.has(cacheKey)) return dieSetCache.get(cacheKey);
-    const options = [];
-    const noDies = () => dieSizes.map(() => 0);
-    if (leftover < 1e-6) {
-      if (!useAll) options.push({ sizes: [], countBySize: noDies(), dieCount: 0, total: 0, stretchesInUse: 0 });
-    } else {
-      const leftoverSteps = Math.round(leftover / gridStep);
-      const fewestPossible = leftoverSteps < gridSize && fewestDies[leftoverSteps] > 0 ? fewestDies[leftoverSteps] : 1;
-      const mostToTry = Math.max(fewestPossible, useAll ? stretchCount : 1) + 4;
-      const countBySize = noDies();
-
-      // Choose how many of each size, largest size first.
-      function chooseCounts(sizeIndex, dieCount, total) {
-        if (options.length >= 600 || outOfTime()) return;
-        if (sizeIndex === dieSizes.length) {
-          const stretchesInUse = dieCount > 0 ? stretchesToUse(leftover, dieCount, total, stretchCount, useAll) : 0;
-          if (stretchesInUse) {
-            const sizes = [];
-            countBySize.forEach((count, i) => { for (let c = 0; c < count; c++) sizes.push(dieSizes[i]); });
-            options.push({ sizes, countBySize: countBySize.slice(), dieCount, total, stretchesInUse });
+  // Every set of dies (up to MOST_SETS, fewest dies first) that can fill
+  // some length from low to high in the given number of groups.
+  const setCache = new Map();
+  function dieSetsFor(low, high, groups) {
+    const key = low.toFixed(5) + '/' + high.toFixed(5) + '/' + groups;
+    if (setCache.has(key)) return setCache.get(key);
+    const sets = [];
+    const counts = dieSizes.map(() => 0);
+    let firstCount = 0;
+    const mostDies = Math.floor(high / smallestDie + EPSILON);
+    for (let n = groups; n <= mostDies && sets.length < MOST_SETS && !outOfTime(); n++) {
+      if (firstCount && n > firstCount + 4) break;
+      const leastTotal = low - (n - groups) * maxGap;
+      const choose = (sizeIndex, left, total) => {
+        if (sets.length >= MOST_SETS) return;
+        if (left === 0) {
+          if (total >= leastTotal - EPSILON && total <= high + EPSILON) {
+            sets.push({ counts: counts.slice(), dieCount: n, total, groups });
           }
           return;
         }
-        const mostOfThisSize = Math.min(
-          quantityAvailable[sizeIndex],
-          mostToTry - dieCount,
-          Math.floor((leftover - endGap - total) / dieSizes[sizeIndex] + 1e-9)
-        );
-        for (let count = mostOfThisSize; count >= 0; count--) {
-          countBySize[sizeIndex] = count;
-          chooseCounts(sizeIndex + 1, dieCount + count, total + count * dieSizes[sizeIndex]);
+        if (sizeIndex === dieSizes.length) return;
+        const size = dieSizes[sizeIndex];
+        if (total + left * size < leastTotal - EPSILON) return;       // too short even with the longest left
+        if (total + left * smallestDie > high + EPSILON) return;      // too long even with the shortest
+        for (let count = Math.min(left, quantityAvailable[sizeIndex]); count >= 0; count--) {
+          counts[sizeIndex] = count;
+          choose(sizeIndex + 1, left - count, total + count * size);
         }
-        countBySize[sizeIndex] = 0;
-      }
-      chooseCounts(0, 0, 0);
+        counts[sizeIndex] = 0;
+      };
+      choose(0, n, 0);
+      if (sets.length && !firstCount) firstCount = n;
     }
-    options.sort((a, b) => a.dieCount - b.dieCount || b.total - a.total);
-    dieSetCache.set(cacheKey, options);
-    return options;
+    setCache.set(key, sets);
+    return sets;
   }
 
-  // Fewest dies first, then fewest separate setups (nest on a tie).
-  const nestingsBestFirst = [...workableNestings.values()].sort((a, b) => a.dieCount - b.dieCount || a.setups - b.setups);
-  let bestWithinStock = null;
-
-  // Searches for die sets for one nesting with the given widenings.
-  function tryNesting(nesting, widening) {
+  return function searchNesting(nesting, mostDies, wideShared, onPlan) {
     const childrenOf = folds.map(() => []);
-    nesting.parentOf.forEach((parent, foldIndex) => { if (parent >= 0) childrenOf[parent].push(foldIndex); });
+    nesting.parentOf.forEach((parent, f) => { if (parent >= 0) childrenOf[parent].push(f); });
 
-    // Folds with the fewest options are decided first.
-    const foldsToFill = folds.map((fold, foldIndex) => {
-      const children = childrenOf[foldIndex];
-      const leftover = fold.span - widening[foldIndex] * gridStep -
-        children.reduce((sum, child) => sum + folds[child].span + widening[child] * gridStep, 0);
-      const useAll = widening[foldIndex] > 0 || children.some(child => widening[child] > 0);
-      return { foldIndex, options: dieSetsFor(Math.max(0, leftover), children.length + 1, useAll) };
-    });
-    if (foldsToFill.some(item => !item.options.length)) return;
-    foldsToFill.sort((a, b) => a.options.length - b.options.length);
-
-    // fewestStillNeeded[j] = dies needed by folds j onward if stock were unlimited
-    const fewestStillNeeded = new Array(foldsToFill.length + 1).fill(0);
-    for (let j = foldsToFill.length - 1; j >= 0; j--) fewestStillNeeded[j] = fewestStillNeeded[j + 1] + foldsToFill[j].options[0].dieCount;
+    // A quick lower limit on each fold's own dies, whatever is inside it.
+    const stillNeeded = new Array(foldCount + 1).fill(0);  // by folds 0 to f - 1
+    for (let f = 0; f < foldCount; f++) {
+      const fold = folds[f];
+      const k = childrenOf[f].length;
+      const low = fold.insideLow - childrenOf[f].reduce((sum, c) => sum + folds[c].outsideHigh, 0);
+      const high = fold.insideHigh - childrenOf[f].reduce((sum, c) => sum + folds[c].outsideLow, 0) + (k ? (k + 1) * Math.ceil(outerGap / unit) : 0);
+      const least = k && low <= 0 ? 0 : leastInRange(Math.max(0, low - 1) * unitSteps, (high + 1) * unitSteps);
+      if (least >= IMPOSSIBLE) return;
+      stillNeeded[f + 1] = stillNeeded[f] + least;
+    }
 
     const stockLeft = quantityAvailable.slice();
-    const picked = [];
-    let bestForThisNesting = null;
-    let searchSteps = 0;
-    const mostDiesAllowed = bestWithinStock ? bestWithinStock.dieCount - (nesting.setups < bestWithinStock.setups ? 0 : 1) : IMPOSSIBLE;
+    const picked = new Array(foldCount);
+    const sharesOf = new Array(foldCount).fill(0);
+    // ranges[f][s] = what fold f takes up when charged with s shared gaps:
+    // its outside, its inside plus one end gap, or its inside.
+    const ranges = new Array(foldCount);
+    let steps = 0;
+    let limit = mostDies;
 
-    function pickDieSets(j, diesSoFar) {
-      if (++searchSteps > 200000 || outOfTime()) return;
-      const limit = bestForThisNesting ? bestForThisNesting.dieCount - 1 : mostDiesAllowed;
-      if (diesSoFar + fewestStillNeeded[j] > limit) return; // cannot beat the best
-      if (j === foldsToFill.length) {
-        bestForThisNesting = { dieCount: diesSoFar, picked: picked.slice() };
+    const widestShared = f => (wideShared && nesting.parentOf[f] >= 0 ? maxGap : outerGap);
+
+    // Records fold f's inside range and what it takes up. False if none fits.
+    function setInside(f, low, high, sharedInside) {
+      const fold = folds[f];
+      // A gap shared with a larger fold may be an outside gap, which can be wider.
+      const widest = widestShared(f);
+      low = Math.max(low, fold.span + 2 * fold.keep - 2 * widest);
+      high = Math.min(high, fold.span - 2 * fold.keep);
+      if (low > high + EPSILON) return false;
+      const least = fold.span + 2 * fold.keep;
+      const wideEnds = wideShared ? Math.min(2, sharedInside) : 0;
+      const fitsInside = fold.minGap <= maxGap + EPSILON; // else only outside gaps are wide enough
+      ranges[f] = [
+        [Math.max(least, low + (2 - wideEnds) * fold.minGap + wideEnds * maxGap), high + 2 * maxGap],
+        [Math.max(least - widest, low + (wideEnds ? maxGap : fold.minGap)), high + maxGap],
+        [low, high],
+      ].map((range, share) => (share === 2 || fitsInside ? range : [0, -1]));  // [0, -1]: impossible
+      return true;
+    }
+
+    // Every way of charging shared gaps to the smaller folds, with the range
+    // of lengths they then take up together.
+    function waysToShare(children) {
+      let ways = [{ shares: [], low: 0, high: 0, count: 0 }];
+      const mostEach = children.length <= 3 ? 2 : 1;
+      for (const child of children) {
+        ways = ways.flatMap(way => ranges[child].slice(0, mostEach + 1).map(([low, high], share) =>
+          ({ shares: [...way.shares, share], low: way.low + low, high: way.high + high, count: way.count + share, possible: low <= high + EPSILON })))
+          .filter(way => way.possible && way.count <= children.length + 1);
+      }
+      return ways;
+    }
+
+    function pickFor(f, diesSoFar) {
+      if (++steps > 30000 || outOfTime() || diesSoFar + stillNeeded[f + 1] > limit) return;
+      if (f < 0) {
+        const sizesOf = picked.map(set => (set ? set.counts.flatMap((count, i) => new Array(count).fill(dieSizes[i])) : []));
+        limit = onPlan({ dieCount: diesSoFar, groupsOf: picked.map(set => (set ? set.groups : 0)), sharesOf: sharesOf.slice(), sizesOf });
         return;
       }
-      for (const option of foldsToFill[j].options) {
-        const currentLimit = bestForThisNesting ? bestForThisNesting.dieCount - 1 : mostDiesAllowed;
-        if (diesSoFar + option.dieCount + fewestStillNeeded[j + 1] > currentLimit) break;
-        if (option.countBySize.some((count, i) => count > stockLeft[i])) continue; // not enough in stock
-        option.countBySize.forEach((count, i) => { stockLeft[i] -= count; });
-        picked[j] = option;
-        pickDieSets(j + 1, diesSoFar + option.dieCount);
-        option.countBySize.forEach((count, i) => { stockLeft[i] += count; });
+      const fold = folds[f];
+      const children = childrenOf[f];
+      const k = children.length;
+      const choices = [];
+      for (const { shares, low, high, count } of waysToShare(children)) {
+        const groups = k + 1 - count;
+        if (groups === 0) { choices.push({ set: null, shares, low, high, dieCount: 0 }); continue; }
+        const roomLow = fold.span + 2 * fold.keep - 2 * widestShared(f) - high;
+        const roomHigh = fold.span - 2 * fold.keep - low;
+        if (roomHigh < 0) continue;
+        for (const set of dieSetsFor(Math.max(0, roomLow), roomHigh, groups)) {
+          choices.push({ set, shares, dieCount: set.dieCount, low: set.total + low, high: set.total + (set.dieCount - groups) * maxGap + high });
+        }
+      }
+      choices.sort((a, b) => a.dieCount - b.dieCount);
+      for (const { set, shares, dieCount, low, high } of choices) {
+        if (diesSoFar + dieCount + stillNeeded[f] > limit) break;
+        if (set && set.counts.some((count, i) => count > stockLeft[i])) continue; // not enough in stock
+        if (!setInside(f, low, high, shares.reduce((sum, share) => sum + share, 0))) continue;
+        if (set) set.counts.forEach((count, i) => { stockLeft[i] -= count; });
+        picked[f] = set;
+        children.forEach((child, c) => { sharesOf[child] = shares[c]; });
+        pickFor(f - 1, diesSoFar + dieCount);
+        if (set) set.counts.forEach((count, i) => { stockLeft[i] += count; });
       }
     }
-    pickDieSets(0, 0);
-
-    if (bestForThisNesting) {
-      const byFold = [];
-      foldsToFill.forEach((item, j) => { byFold[item.foldIndex] = bestForThisNesting.picked[j]; });
-      bestWithinStock = { dieCount: bestForThisNesting.dieCount, setups: nesting.setups, parentOf: nesting.parentOf, widening, byFold };
-    }
-  }
-
-  const noWidening = new Array(foldCount).fill(0);
-  for (const nesting of nestingsBestFirst) {
-    // Stop once no remaining nesting can beat what we already have.
-    if (bestWithinStock && (nesting.dieCount > bestWithinStock.dieCount ||
-        (nesting.dieCount === bestWithinStock.dieCount && nesting.setups >= bestWithinStock.setups))) break;
-    if (timedOut || Date.now() > deadline) { timedOut = true; break; }
-    tryNesting(nesting, nesting.widening);
-    if (nesting.widening.some(widening => widening > 0)) tryNesting(nesting, noWidening);
-  }
-
-  if (!bestWithinStock) return { stockFail: true, timedOut };
-  return {
-    bestNesting: { dieCount: bestWithinStock.dieCount, setups: bestWithinStock.setups, parentOf: bestWithinStock.parentOf, widening: bestWithinStock.widening },
-    chosenDiesByFold: bestWithinStock.byFold,
+    pickFor(foldCount - 1, 0);
   };
 }
 
 // Lets Node.js load this file for testing.
-if (typeof module !== 'undefined') module.exports = { fitToStock };
+if (typeof module !== 'undefined') module.exports = { createStockSearch };

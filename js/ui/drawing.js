@@ -4,6 +4,11 @@
 // escapeHtml, breakLabel) from page.js, which index.html loads right after this file.
 // =====================================================================
 
+const DIE_HEIGHT = 56;              // px
+const SMALLEST_GAP = 0.0005;        // inches; punches closer than this are touching
+const LABEL_CHARACTER_WIDTH = 7.2;  // px, roughly, for the 13px label font
+const SIDEWAYS_LABEL_WIDTH = 17;    // px across the rail taken by a turned label
+
 // ---------------------------------------------------------------------
 // Helpers for the drawing
 // ---------------------------------------------------------------------
@@ -55,6 +60,75 @@ function gapsAtFoldEnds() {
   return gaps;
 }
 
+// The size labels that go below the rail: every gap, and each punch too
+// narrow to hold its own label. Left to right, with the x of the thing each
+// one points at.
+function labelsBelowRail(toX, pixelsPerInch) {
+  const labels = [];
+  for (const item of layout.sequence) {
+    const size = item.end - item.start;
+    if (size < SMALLEST_GAP) continue;
+    const isDie = item.type === 'die';
+    if (isDie && labelInsideDie(size * pixelsPerInch, formatInches(item.size)) !== 'none') continue;
+    labels.push({ isDie, text: isDie ? formatInches(item.size) : gapSizeText(size), target: toX((item.start + item.end) / 2) });
+  }
+  return labels;
+}
+
+// A gap's size as text. In fractions, a sliver of a gap would round to 0".
+function gapSizeText(size) {
+  return showFractions && size < 1 / 128 ? '<1/64"' : formatInches(size);
+}
+
+// How a size label fits on a punch: 'across', 'sideways' (turned, in smaller
+// type on a narrow punch) or 'none'.
+function labelInsideDie(dieWidth, label) {
+  const labelWidth = label.length * LABEL_CHARACTER_WIDTH + 6;
+  if (dieWidth >= labelWidth) return 'across';
+  if (dieWidth >= 8 && labelWidth * sidewaysFontSize(dieWidth) / 13 < DIE_HEIGHT) return 'sideways';
+  return 'none';
+}
+
+// Type size for a label turned sideways on a punch: 13px, down to 9px.
+function sidewaysFontSize(dieWidth) {
+  return Math.min(13, dieWidth + 1);
+}
+
+// Gives each label a centre x as close to its target as it can be without
+// overlapping its neighbours or leaving left..right. Labels that would collide
+// are packed side by side as a cluster, centred on their targets. The order
+// never changes, so the lines to them never cross.
+function spreadLabels(labels, widths, left, right) {
+  const clusters = [];
+  const place = cluster => {
+    const ideal = cluster.idealStartSum / cluster.members.length;
+    cluster.start = Math.max(left, Math.min(ideal, right - cluster.width));
+  };
+  labels.forEach((label, i) => {
+    let cluster = { members: [i], width: widths[i], idealStartSum: label.target - widths[i] / 2 };
+    place(cluster);
+    while (clusters.length && clusters[clusters.length - 1].start + clusters[clusters.length - 1].width > cluster.start) {
+      const previous = clusters.pop();
+      cluster = {
+        members: previous.members.concat(cluster.members),
+        width: previous.width + cluster.width,
+        idealStartSum: previous.idealStartSum + cluster.idealStartSum - cluster.members.length * previous.width,
+      };
+      place(cluster);
+    }
+    clusters.push(cluster);
+  });
+  const centres = [];
+  for (const cluster of clusters) {
+    let x = cluster.start;
+    for (const i of cluster.members) {
+      centres[i] = x + widths[i] / 2;
+      x += widths[i];
+    }
+  }
+  return centres;
+}
+
 
 // ---------------------------------------------------------------------
 // The drawing: a front view of the die rail, built as SVG
@@ -62,6 +136,7 @@ function gapsAtFoldEnds() {
 
 function drawDieRail() {
   const svg = element('drawing');
+  hideSizePopup(); // it may point at something that is about to move
   const availableWidth = Math.max(280, element('drawingScroller').clientWidth);
 
   if (!layout || !layout.ok) {
@@ -89,26 +164,49 @@ function drawDieRail() {
   const MARGIN = 14;
   let pixelsPerInch = (availableWidth - 2 * MARGIN) / (viewEnd - viewStart);
   if (zoomMode === 'setup') pixelsPerInch = Math.max(pixelsPerInch, 9);
-  const width = Math.round((viewEnd - viewStart) * pixelsPerInch + 2 * MARGIN);
   const toX = inches => MARGIN + (inches - viewStart) * pixelsPerInch;
 
+  // If the labels below the rail can't all fit even when turned sideways,
+  // draw everything wider (it scrolls sideways) until they do.
+  let labels = labelsBelowRail(toX, pixelsPerInch);
+  while (labels.length * SIDEWAYS_LABEL_WIDTH > (viewEnd - viewStart) * pixelsPerInch) {
+    pixelsPerInch *= 1.1;
+    labels = labelsBelowRail(toX, pixelsPerInch);
+  }
+  const width = Math.round((viewEnd - viewStart) * pixelsPerInch + 2 * MARGIN);
+
+  // Labels read across when that keeps each one near its punch or gap;
+  // otherwise they are all turned sideways, which packs much closer.
+  const acrossWidths = labels.map(label => label.text.length * LABEL_CHARACTER_WIDTH + 10);
+  const FARTHEST_ACROSS = 30;
+  let labelCentres = spreadLabels(labels, acrossWidths, 2, width - 2);
+  const labelsSideways = acrossWidths.reduce((sum, labelWidth) => sum + labelWidth, 0) > width - 4
+    || labels.some((label, i) => Math.abs(labelCentres[i] - label.target) > FARTHEST_ACROSS);
+  if (labelsSideways) labelCentres = spreadLabels(labels, labels.map(() => SIDEWAYS_LABEL_WIDTH), 2, width - 2);
+
   // Vertical layout: fold lines on top (one row per nesting level), then
-  // the dies, the rail and the ruler.
+  // the dies, the rail, the labels below it and the ruler.
   const levels = nestingLevels();
   const levelCount = Math.max(...levels) + 1;
   const ROW_HEIGHT = 30;
   const TOP = 8;
   const DIE_TOP = TOP + levelCount * ROW_HEIGHT + 14;
-  const DIE_HEIGHT = 56;
   const RAIL_TOP = DIE_TOP + DIE_HEIGHT;
-  const height = RAIL_TOP + 14 + 38;
+  const RAIL_HEIGHT = 12;
+  // Room for the lines to the labels: more when a label is far to one side,
+  // so its line is not too flat to follow.
+  const farthestAside = Math.max(0, ...labels.map((label, i) => Math.abs(labelCentres[i] - label.target)));
+  const LABEL_TOP = RAIL_TOP + RAIL_HEIGHT + 22 + Math.min(40, farthestAside / 3);
+  const labelHeight = labelsSideways ? Math.max(...acrossWidths) : 18;
+  const rulerTop = labels.length ? LABEL_TOP + labelHeight + 10 : RAIL_TOP + RAIL_HEIGHT + 2;
+  const height = rulerTop + 38;
 
   let svgContent = '';
 
   // The rail the dies sit on (only where the bed actually is).
   const railStart = toX(Math.max(0, viewStart));
   const railEnd = toX(Math.min(layout.bedLength, viewEnd));
-  svgContent += `<rect x="${railStart}" y="${RAIL_TOP}" width="${railEnd - railStart}" height="12" fill="var(--rail)"/>`;
+  svgContent += `<rect x="${railStart}" y="${RAIL_TOP}" width="${railEnd - railStart}" height="${RAIL_HEIGHT}" fill="var(--rail)"/>`;
 
   // Yellow bands for the gaps where folds end.
   for (const [left, right] of gapsAtFoldEnds()) {
@@ -123,20 +221,39 @@ function drawDieRail() {
     svgContent += `<rect x="${x}" y="${DIE_TOP}" width="${dieWidth}" height="5" fill="var(--steel2)"/>`;
     svgContent += `<rect x="${x}" y="${DIE_TOP + DIE_HEIGHT - 6}" width="${dieWidth}" height="6" fill="var(--steeld)"/>`;
 
-    // Size label: across the die if it fits, else turned on its side, else none.
+    // Size label: across the die if it fits, else turned on its side (in
+    // smaller type if need be), else
+    // below the rail with the gap labels.
     const label = formatInches(die.size);
-    const labelWidth = label.length * 7.2 + 6;
-    if (dieWidth >= labelWidth) {
+    const fit = labelInsideDie(dieWidth, label);
+    if (fit === 'across') {
       svgContent += `<text x="${x + dieWidth / 2}" y="${DIE_TOP + DIE_HEIGHT / 2 + 5}" text-anchor="middle" style="fill:#16191c">${escapeHtml(label)}</text>`;
-    } else if (dieWidth >= 15 && labelWidth < DIE_HEIGHT) {
-      svgContent += `<text transform="translate(${x + dieWidth / 2 + 5},${DIE_TOP + DIE_HEIGHT / 2}) rotate(-90)" text-anchor="middle" style="fill:#16191c">${escapeHtml(label)}</text>`;
+    } else if (fit === 'sideways') {
+      const fontSize = sidewaysFontSize(dieWidth);
+      svgContent += `<text transform="translate(${x + dieWidth / 2 + fontSize * 0.36},${DIE_TOP + DIE_HEIGHT / 2}) rotate(-90)" text-anchor="middle" style="fill:#16191c;font-size:${fontSize}px">${escapeHtml(label)}</text>`;
     }
   }
 
+  // Labels below the rail, each with a line up to its punch or gap. Punch
+  // sizes are on a steel chip; gap sizes are plain text.
+  labels.forEach((label, i) => {
+    const centre = labelCentres[i];
+    svgContent += `<polyline points="${label.target},${RAIL_TOP} ${label.target},${RAIL_TOP + RAIL_HEIGHT + 4} ${centre},${LABEL_TOP - 4} ${centre},${LABEL_TOP}" fill="none" stroke="var(--steel)"/>`;
+    const chipWidth = labelsSideways ? SIDEWAYS_LABEL_WIDTH - 2 : acrossWidths[i] - 3;
+    const chipHeight = labelsSideways ? acrossWidths[i] - 2 : labelHeight;
+    if (label.isDie) {
+      svgContent += `<rect x="${centre - chipWidth / 2}" y="${LABEL_TOP}" width="${chipWidth}" height="${chipHeight}" rx="2" fill="var(--steel2)"/>`;
+    }
+    const position = labelsSideways
+      ? `transform="translate(${centre + 4.5},${LABEL_TOP + chipHeight / 2}) rotate(-90)"`
+      : `x="${centre}" y="${LABEL_TOP + 13.5}"`;
+    svgContent += `<text ${position} text-anchor="middle" style="${label.isDie ? 'fill:#16191c' : 'fill:var(--mute)'}">${escapeHtml(label.text)}</text>`;
+  });
+
   // Each fold: a dimension line with end ticks across its outside length.
   // fold.start and fold.end are the centrelines of the metal at its ends,
-  // half the thickness in from the outside, and each sits in the centre of
-  // its gap. With a thickness, the metal itself is drawn in brown around the
+  // half the thickness in from the outside, and each sits in its gap, in the
+  // centre where possible. With a thickness, the metal itself is drawn in brown around the
   // line: a band along the length and a leg down at each end into its gap,
   // each the metal's thickness wide (at least 5px, so it can be seen). The
   // dashed line down each leg is the metal's centreline.
@@ -184,7 +301,6 @@ function drawDieRail() {
   // Ruler: tick spacing chosen so labels are at least 56 px apart.
   const TICK_STEPS = [0.25, 0.5, 1, 2, 3, 6, 12, 24, 48];
   const tickStep = TICK_STEPS.find(step => step * pixelsPerInch >= 56) || 48;
-  const rulerTop = RAIL_TOP + 14;
   const firstTick = Math.ceil(Math.max(0, viewStart) / tickStep) * tickStep;
   for (let inches = firstTick; inches <= Math.min(layout.bedLength, viewEnd) + 1e-9; inches += tickStep) {
     const x = toX(inches);
@@ -192,9 +308,68 @@ function drawDieRail() {
     svgContent += `<text x="${x}" y="${rulerTop + 24}" text-anchor="middle" style="fill:var(--mute);font-weight:500">${escapeHtml(formatInches(Number(inches.toFixed(4))))}</text>`;
   }
 
+  svgContent += hoverAreas(toX, DIE_TOP - 6, RAIL_TOP + RAIL_HEIGHT);
+
   svg.setAttribute('width', width);
   svg.setAttribute('height', height);
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
   svg.innerHTML = svgContent;
 }
 
+
+// ---------------------------------------------------------------------
+// The pop-up with the size of the punch or gap under the cursor
+// ---------------------------------------------------------------------
+
+// Invisible rectangles over the punches and gaps, for the cursor to land on.
+// Each holds its pop-up text. Gaps go on top and reach a little over the
+// punches beside them, because a gap can be only a pixel or two wide.
+function hoverAreas(toX, top, bottom) {
+  const area = (left, right, kind, size, detail) =>
+    `<rect class="hover" x="${left}" y="${top}" width="${Math.max(0, right - left)}" height="${bottom - top}" data-kind="${escapeHtml(kind)}" data-size="${escapeHtml(size)}" data-detail="${escapeHtml(detail)}"/>`;
+  const fromTo = item => `${formatInches(item.start)} to ${formatInches(item.end)}`;
+
+  let areas = '';
+  for (const die of layout.dies) areas += area(toX(die.start), toX(die.end), 'Punch', formatInches(die.size), fromTo(die));
+
+  const foldEnds = layout.folds.flatMap(fold => [fold.start, fold.end]);
+  layout.sequence.forEach((item, i) => {
+    const size = item.end - item.start;
+    if (item.type !== 'gap' || size < SMALLEST_GAP) return;
+    const left = toX(item.start);
+    const right = toX(item.end);
+    const wanted = Math.max(0, (10 - (right - left)) / 2); // reach for 10px wide in all...
+    const reach = neighbour => Math.min(wanted, (toX(neighbour.end) - toX(neighbour.start)) / 4); // ...leaving most of each punch
+    const isClearance = size <= layout.maxGap + 1e-6
+      && foldEnds.some(end => end >= item.start - 1e-6 && end <= item.end + 1e-6);
+    areas += area(left - reach(layout.sequence[i - 1]), right + reach(layout.sequence[i + 1]),
+      isClearance ? 'Clearance gap' : 'Gap', gapSizeText(size), fromTo(item));
+  });
+
+  // The yellow bands past the first and last punch are open on one side.
+  const firstStart = layout.dies[0].start;
+  const lastEnd = layout.dies[layout.dies.length - 1].end;
+  for (const [left, right] of gapsAtFoldEnds()) {
+    if (right <= firstStart + 1e-6) areas += area(Math.min(toX(left), toX(right) - 8), toX(right), 'Clearance gap', 'Open', 'No punch on this side');
+    if (left >= lastEnd - 1e-6) areas += area(toX(left), Math.max(toX(right), toX(left) + 8), 'Clearance gap', 'Open', 'No punch on this side');
+  }
+  return areas;
+}
+
+function showSizePopup(event) {
+  const area = event.target.closest('.hover');
+  if (!area) return hideSizePopup();
+  const popup = element('sizePopup');
+  popup.innerHTML = `<span>${escapeHtml(area.dataset.kind)}</span><b class="big">${escapeHtml(area.dataset.size)}</b><span>${escapeHtml(area.dataset.detail)}</span>`;
+  popup.hidden = false;
+
+  // Above and right of the cursor, kept inside the window.
+  const left = Math.min(event.clientX + 14, document.documentElement.clientWidth - popup.offsetWidth - 8);
+  const above = event.clientY - popup.offsetHeight - 14;
+  popup.style.left = Math.max(8, left) + 'px';
+  popup.style.top = (above >= 8 ? above : event.clientY + 20) + 'px';
+}
+
+function hideSizePopup() {
+  element('sizePopup').hidden = true;
+}

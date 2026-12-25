@@ -1,219 +1,269 @@
 // =====================================================================
-// Solver part 4 of 7: choosing how the folds nest (step 7)
+// Solver part 4 of 8: choosing how the folds nest
 // =====================================================================
 
-// "tables" comes from buildDieTables().
-// Returns null when no nesting works, otherwise
-//   { bestNesting: { dieCount, setups, parentOf, widening },
-//     workableNestings: Map of every workable nesting (limited stock only) }
+// How a fold is measured
+// ----------------------
+// Everything is measured between die edges, not between metal centrelines.
+// For each fold:
+//   inside  = from the first die edge inside its left gap to the last die
+//             edge inside its right gap (all the dies and gaps under it)
+//   outside = the same, plus the full width of its two end gaps
+// The metal may sit anywhere in its gaps that leaves "sideClearance"
+// (1/16") between the metal and the die on each side. Its centreline is then
+// at least  keep = sideClearance + thickness / 2  from each die, so a fold
+// with centrelines "span" apart fits exactly when
+//   inside  <=  span - 2 * keep
+//   outside >=  span + 2 * keep
+//   each end gap is between max(endGap, 2 * keep) and maxGap wide.
+// It can sit in the exact centre of both gaps when inside + outside is
+// 2 * span; the difference from that is how far off centre it is.
 //
-// Widening the gaps at fold ends
-// ------------------------------
-// Each fold end is the centreline of the metal and must sit in the exact
-// centre of its gap. Normally that gap is exactly the end gap, but it may
-// be opened up (to at most maxGap), as long as it opens by the same amount
-// on both sides. Opening the gaps at a smaller fold's two ends by a total
-// of w uses up w of the room on both sides of them: the larger fold
-// around it loses w, as if the smaller fold were w longer, and the smaller
-// fold loses w of its own room, as if it were w shorter. The outside ends
-// of a setup have no die beyond them, so there the fold only loses its own
-// room. "widening[f]" is that total w for fold f, in grid steps (the gaps
-// at its left and right ends open by floor(w/2) and the rest).
-// A gap can only be opened where the fold end has a stretch of dies of its
-// own on each side, so a fold whose gaps are opened, or that has an opened
-// smaller fold inside it, must not have any stretch 0 long ("full" split).
-function findBestNesting(setup, tables) {
-  const { folds, foldCount, gridStep, gridSize, bedLength, allowSeparate, stockIsLimited, endGapSteps, maxGapSteps, TOLERANCE } = setup;
-  const { splitTable, fullSplitTable, roughSplitTable, MAX_STRETCHES, IMPOSSIBLE } = tables;
+// A fold's inside is made of its own groups of dies, and the smaller folds
+// nested in it. With k smaller folds there are k + 1 places for a group:
+// before, between and after them. A place may be empty: then the two fold
+// ends on either side of it share one gap (each keeping its own clearance).
+// A shared gap is counted once, by charging it to one of the smaller folds
+// next to it: that fold then takes up less of the larger one. So a smaller
+// fold takes up its outside when it is charged with no shared gap, its inside
+// plus one end gap ("one-sided") when charged with one, and only its inside
+// when charged with both. With s gaps shared, k + 1 - s groups are left.
+//
+// The gaps at the outside ends of a setup have no die beyond them. There the
+// metal may reach up to maxGap past the last die, measured to its outer face,
+// with no clearance needed beyond it. That is the same as a gap with a die
+// "sideClearance" further out, so an outside gap may be up to
+//   outerGap = maxGap + sideClearance
+// wide. A smaller fold can share it, and then has the same extra room.
 
-  // ----- Step 7: try every way of nesting the folds -------------------
-  // Going from longest to shortest, each fold either sits inside a longer
-  // fold that still has room, or sits on the bed by itself. With up to 9
-  // different fold lengths every combination is tried; above that, only
-  // the plain chain (each fold inside the next longer one).
-  const parentOf = new Array(foldCount).fill(-1);          // -1 = on the bed
-  const ownLengthLeft = folds.map(fold => fold.span);       // span not taken by smaller folds
-  const childrenOf = folds.map(() => []);
-  // A fold's own room on the grid. When it falls between grid points it is
-  // rounded down and the fold needs spare room (see die-tables.js).
-  const stepsDown = length => Math.floor(length / gridStep + 1e-6);
-  const needsSpare = length => Math.abs(length / gridStep - Math.round(length / gridStep)) > 1e-6;
-  let bestNesting = null;
-  let lengthOnBed = folds[0].span;
-  let setupsOnBed = 1;
+// Lists every way of nesting the folds that is not hopeless, with a quick
+// lower limit on its dies, best first. Going from longest to shortest, each
+// fold sits inside a longer fold or on the ram. With up to 9 different folds
+// every combination is tried; above that, only the plain chain (each fold
+// inside the next longer one, or on the ram).
+// Returns [{ parentOf, setups, lowest }].
+function listNestings(setup, tables) {
+  const { foldCount, bedLength, unit, unitSteps, endGap, maxGap, outerGap, TOLERANCE } = setup;
+  // Rounded the generous way here, so that no nesting is ruled out by rounding.
+  const minGapUnits = Math.floor(endGap / unit + 1e-6);
+  const maxGapUnits = Math.ceil(maxGap / unit - 1e-6);
+  const outerGapUnits = Math.ceil(outerGap / unit - 1e-6);
+  const folds = setup.folds.map(({ span, keep }) => {
+    const insideHigh = Math.ceil((span - 2 * keep) / unit - 1e-6);
+    const outsideLow = Math.floor((span + 2 * keep) / unit + 1e-6);
+    return { span, insideHigh, outsideLow, insideLow: Math.max(0, outsideLow - 2 * outerGapUnits), outsideHigh: insideHigh + 2 * maxGapUnits };
+  });
+  const { leastInRange, MOST_GROUPS, IMPOSSIBLE } = tables;
+  const parentOf = new Array(foldCount).fill(-1);
+  const childCount = new Array(foldCount).fill(0);
+  const childrenInsideLow = new Array(foldCount).fill(0);
+  const childrenOutsideLow = new Array(foldCount).fill(0);
+  const childrenOutsideHigh = new Array(foldCount).fill(0);
+  const nestings = [];
+  let lengthOnBed = 0;
+  let setups = 0;
 
-  // The widening amounts tried for each fold, in grid steps: from 0 up to
-  // the most both ends can open (each end by at most (maxGap - endGap)/2),
-  // in at most 8 equal steps.
-  const mostWidening = 2 * Math.floor(Math.max(0, maxGapSteps - endGapSteps) / 2);
-  const wideningStep = Math.max(1, Math.ceil(mostWidening / 8));
-  const wideningValues = [];
-  for (let widening = 0; widening <= mostWidening; widening += wideningStep) wideningValues.push(widening);
-
-  // Total dies for the current nesting with no gaps widened ("table" =
-  // splitTable), or a quick lower limit for any widening (roughSplitTable).
-  function diesForCurrentNesting(tableFor) {
-    let total = 0;
-    for (let foldIndex = 0; foldIndex < foldCount; foldIndex++) {
-      const stretchCount = Math.min(childrenOf[foldIndex].length + 1, MAX_STRETCHES);
-      const lengthSteps = stepsDown(ownLengthLeft[foldIndex]);
-      if (lengthSteps < 0 || lengthSteps >= gridSize) return IMPOSSIBLE;
-      const count = tableFor(stretchCount, needsSpare(ownLengthLeft[foldIndex]))[lengthSteps];
-      if (count >= IMPOSSIBLE) return IMPOSSIBLE;
-      total += count;
+  function lowestFor(f) {
+    const k = childCount[f];
+    const low = folds[f].insideLow - childrenOutsideHigh[f];
+    const high = folds[f].insideHigh - childrenOutsideLow[f];
+    let best = IMPOSSIBLE;
+    for (let groups = k ? 0 : 1; groups <= Math.min(k + 1, MOST_GROUPS); groups++) {
+      const shared = k + 1 - groups;   // each makes the smaller folds take up one gap less
+      const from = low + shared * maxGapUnits;
+      const to = high + shared * outerGapUnits;
+      if (to < 0) continue;
+      const count = groups === 0 ? (from <= 0 ? 0 : IMPOSSIBLE) : Math.max(groups, leastInRange(from * unitSteps, to * unitSteps));
+      if (count < best) best = count;
     }
-    return total;
-  }
-
-  // Fewest dies for the current nesting when each fold's end gaps may be
-  // widened, worked out from the shortest folds up. For each fold and each
-  // widening of its own ends, it keeps the fewest dies for that fold and
-  // everything inside it. With "keepChoices", it also returns the widening
-  // chosen for every fold.
-  function diesWithWidening(keepChoices) {
-    const fewestFor = new Array(foldCount);   // [fold][widening index] -> dies
-    const picksFor = keepChoices ? new Array(foldCount) : null;
-    for (let foldIndex = foldCount - 1; foldIndex >= 0; foldIndex--) {
-      const children = childrenOf[foldIndex];
-      // combined[s] = fewest dies inside the smaller folds when their
-      // widenings add up to s widening steps; picks[s] = the choices.
-      let combined = [0];
-      let picks = keepChoices ? [[]] : null;
-      for (const child of children) {
-        const childFewest = fewestFor[child];
-        const next = new Array(combined.length + wideningValues.length - 1).fill(IMPOSSIBLE);
-        const nextPicks = keepChoices ? new Array(next.length) : null;
-        for (let a = 0; a < combined.length; a++) {
-          if (combined[a] >= IMPOSSIBLE) continue;
-          for (let b = 0; b < wideningValues.length; b++) {
-            const count = combined[a] + childFewest[b];
-            if (count < next[a + b]) {
-              next[a + b] = count;
-              if (keepChoices) nextPicks[a + b] = picks[a].concat(b);
-            }
-          }
-        }
-        combined = next;
-        picks = nextPicks;
-      }
-
-      const ownBase = stepsDown(ownLengthLeft[foldIndex]);
-      const spare = needsSpare(ownLengthLeft[foldIndex]);
-      const stretchCount = children.length + 1;
-      const usualTable = splitTable(Math.min(stretchCount, MAX_STRETCHES), spare);
-      const fullTable = stretchCount <= MAX_STRETCHES ? fullSplitTable(stretchCount, spare) : null;
-      const fewest = new Array(wideningValues.length).fill(IMPOSSIBLE);
-      const chosen = keepChoices ? new Array(wideningValues.length) : null;
-      for (let own = 0; own < wideningValues.length; own++) {
-        for (let inside = 0; inside < combined.length; inside++) {
-          if (combined[inside] >= IMPOSSIBLE) continue;
-          const lengthSteps = ownBase - wideningValues[own] - inside * wideningStep;
-          if (lengthSteps < 0) break;
-          const widened = own > 0 || inside > 0;
-          const table = widened ? fullTable : usualTable;
-          if (!table || lengthSteps >= gridSize) continue;
-          const count = table[lengthSteps] + combined[inside];
-          if (count < fewest[own]) {
-            fewest[own] = count;
-            if (keepChoices) chosen[own] = picks[inside];
-          }
-        }
-      }
-      fewestFor[foldIndex] = fewest;
-      if (keepChoices) picksFor[foldIndex] = chosen;
-    }
-
-    // Folds on the bed choose their own widening freely.
-    let total = 0;
-    const widening = keepChoices ? new Array(foldCount).fill(0) : null;
-    const assign = (foldIndex, choice) => {
-      widening[foldIndex] = wideningValues[choice];
-      childrenOf[foldIndex].forEach((child, c) => assign(child, picksFor[foldIndex][choice][c]));
-    };
-    for (let foldIndex = 0; foldIndex < foldCount; foldIndex++) {
-      if (parentOf[foldIndex] >= 0) continue;
-      let bestChoice = -1;
-      fewestFor[foldIndex].forEach((count, choice) => {
-        if (count < IMPOSSIBLE && (bestChoice < 0 || count < fewestFor[foldIndex][bestChoice])) bestChoice = choice;
-      });
-      if (bestChoice < 0) return { dieCount: IMPOSSIBLE };
-      total += fewestFor[foldIndex][bestChoice];
-      if (keepChoices) assign(foldIndex, bestChoice);
-    }
-    return { dieCount: total, widening };
-  }
-
-  // With limited stock every workable nesting is kept for step 8.
-  // Nestings with the same leftover lengths behave the same, so only one
-  // of each is kept.
-  const workableNestings = new Map();
-  const beatsBest = (dieCount, setups) => !bestNesting || dieCount < bestNesting.dieCount ||
-    (dieCount === bestNesting.dieCount && setups < bestNesting.setups);
-
-  function considerCurrentNesting() {
-    const lowest = diesForCurrentNesting(roughSplitTable);
-    if (lowest >= IMPOSSIBLE) return;
-    if (!stockIsLimited && !beatsBest(lowest, setupsOnBed)) return;
-
-    // No widening needed when the quick lower limit is already reached.
-    const plain = diesForCurrentNesting(splitTable);
-    const result = plain === lowest
-      ? { dieCount: plain, widening: new Array(foldCount).fill(0) }
-      : diesWithWidening(true);
-    const dieCount = result.dieCount;
-    if (dieCount >= IMPOSSIBLE) return;
-
-    if (stockIsLimited) {
-      const leftovers = folds.map((fold, f) => stepsDown(ownLengthLeft[f]) - result.widening[f] -
-        childrenOf[f].reduce((sum, child) => sum + result.widening[child], 0));
-      const key = setupsOnBed + ':' + leftovers.map((steps, f) => steps + '/' + childrenOf[f].length + '/' + (result.widening[f] > 0 || childrenOf[f].some(child => result.widening[child] > 0) ? 'w' : '') + '/' + ownLengthLeft[f].toFixed(5))
-        .sort().join(',');
-      const existing = workableNestings.get(key);
-      if (!existing || dieCount < existing.dieCount) {
-        workableNestings.set(key, { dieCount, setups: setupsOnBed, parentOf: parentOf.slice(), widening: result.widening });
-      }
-    }
-    if (beatsBest(dieCount, setupsOnBed)) {
-      bestNesting = { dieCount, setups: setupsOnBed, parentOf: parentOf.slice(), widening: result.widening };
-    }
+    return best;
   }
 
   const tryEveryNesting = foldCount <= 9;
-
-  function placeFold(foldIndex) {
-    if (foldIndex === foldCount) {
-      considerCurrentNesting();
+  function placeFold(f) {
+    if (f === foldCount) {
+      let lowest = 0;
+      for (let i = 0; i < foldCount; i++) {
+        lowest += lowestFor(i);
+        if (lowest >= IMPOSSIBLE) return;
+      }
+      nestings.push({ parentOf: Int8Array.from(parentOf), setups, lowest });
       return;
     }
-    const fold = folds[foldIndex];
-
-    // Option A: inside one of the longer folds.
-    const possibleParents = tryEveryNesting ? [...Array(foldIndex).keys()].reverse() : [foldIndex - 1];
-    for (const parent of possibleParents) {
-      if (ownLengthLeft[parent] + TOLERANCE < fold.span) continue; // no room left in it
-      ownLengthLeft[parent] -= fold.span;
-      childrenOf[parent].push(foldIndex);
-      parentOf[foldIndex] = parent;
-      placeFold(foldIndex + 1);
-      childrenOf[parent].pop();
-      ownLengthLeft[parent] += fold.span;
+    const fold = folds[f];
+    for (let parent = f - 1; parent >= (tryEveryNesting ? 0 : f - 1) && parent >= 0; parent--) {
+      const insideNeeded = childrenInsideLow[parent] + fold.insideLow + childCount[parent] * minGapUnits;
+      if (insideNeeded > folds[parent].insideHigh) continue; // no room left in it
+      parentOf[f] = parent;
+      childCount[parent]++;
+      childrenInsideLow[parent] += fold.insideLow;
+      childrenOutsideLow[parent] += fold.outsideLow;
+      childrenOutsideHigh[parent] += fold.outsideHigh;
+      placeFold(f + 1);
+      childCount[parent]--;
+      childrenInsideLow[parent] -= fold.insideLow;
+      childrenOutsideLow[parent] -= fold.outsideLow;
+      childrenOutsideHigh[parent] -= fold.outsideHigh;
     }
-
-    // Option B: on the bed by itself, if allowed and there is room.
-    if (allowSeparate && lengthOnBed + fold.span <= bedLength + TOLERANCE) {
-      parentOf[foldIndex] = -1;
+    if (lengthOnBed + fold.span <= bedLength + TOLERANCE) {
+      parentOf[f] = -1;
       lengthOnBed += fold.span;
-      setupsOnBed++;
-      placeFold(foldIndex + 1);
-      setupsOnBed--;
+      setups++;
+      placeFold(f + 1);
+      setups--;
       lengthOnBed -= fold.span;
     }
   }
+  placeFold(0);
+  return nestings.sort((a, b) => a.lowest - b.lowest || a.setups - b.setups);
+}
 
-  placeFold(1); // the longest fold always sits on the bed
-  if (!bestNesting) return null;
-  return { bestNesting, workableNestings };
+// The fewest dies for one nesting, with unlimited stock, working from the
+// shortest folds up. For every fold it finds the fewest dies in it and
+// everything inside it, for each inside and each outside length it could
+// have. A very small amount is added per inch off centre, so of two plans
+// with the same dies the better centred one wins.
+// Returns null, or { dieCount, groupsOf, sharesOf, sizesOf }: for each fold its
+// number of groups, the shared gaps charged to it (0 to 2) and its own dies.
+function fewestDiesForNesting(setup, tables, nesting) {
+  const { folds, foldCount, unit, unitSteps, gridSize, maxGapUnits } = setup;
+  const { fewest, diesFor, MOST_GROUPS, IMPOSSIBLE } = tables;
+  const OFF_CENTRE_COST = 1e-4;
+  const childrenOf = folds.map(() => []);
+  nesting.parentOf.forEach((parent, f) => { if (parent >= 0) childrenOf[parent].push(f); });
+  const plans = new Array(foldCount);
+  if (folds.some(fold => fold.insideHigh < fold.insideLow)) return null; // too tight for the grid
+  let bedCost = 0;
+  const bedChoice = [];
+
+  for (let f = foldCount - 1; f >= 0; f--) {
+    const fold = folds[f];
+    const children = childrenOf[f];
+    const k = children.length;
+
+    // sums[s][x] = fewest dies in the smaller folds when they are charged
+    // with s shared gaps and take up lengths that add up to sumLow - s * maxGapUnits + x.
+    // picks remembers the choice for each fold: its shares and its length.
+    let sums = [[0]];
+    let sumLow = 0;                       // with no shares; each share takes off maxGapUnits
+    const picks = [];
+    for (const child of children) {
+      const takesUp = [plans[child].outside, plans[child].oneSided, plans[child].inside];
+      const width = plans[child].inside.length;
+      const next = [];
+      const pick = [];
+      for (let s = 0; s <= Math.min(k + 1, sums.length + 1); s++) {
+        next.push(new Float64Array(sums[0].length + width - 1).fill(IMPOSSIBLE));
+        pick.push(new Int32Array(next[s].length));
+      }
+      sums.forEach((before, s) => takesUp.forEach((costs, share) => {
+        if (s + share >= next.length) return;
+        const target = next[s + share];
+        const chosen = pick[s + share];
+        for (let a = 0; a < before.length; a++) {
+          if (before[a] >= IMPOSSIBLE) continue;
+          for (let b = 0; b < width; b++) {
+            const cost = before[a] + costs[b];
+            if (cost < target[a + b]) { target[a + b] = cost; chosen[a + b] = b * 3 + share; }
+          }
+        }
+      }));
+      sums = next;
+      sumLow += folds[child].insideLow + 2 * maxGapUnits;
+      picks.push(pick);
+    }
+
+    // The inside of this fold: its own groups, plus the smaller folds.
+    const inside = new Array(fold.insideHigh - fold.insideLow + 1).fill(IMPOSSIBLE);
+    const choice = new Array(inside.length).fill(null);
+    for (let shares = 0; shares < sums.length; shares++) {
+      const groups = k + 1 - shares;
+      if (groups > MOST_GROUPS || (k === 0 && shares)) continue;
+      const low = sumLow - shares * maxGapUnits;
+      const costs = sums[shares];
+      for (let i = Math.max(0, -fold.insideLow); i < inside.length; i++) {
+        for (let x = 0; x < costs.length; x++) {
+          if (costs[x] >= inside[i]) continue;
+          const room = (fold.insideLow + i - low - x) * unitSteps;
+          if (room < 0 || room >= gridSize) continue;
+          const own = groups === 0 ? (room === 0 ? 0 : IMPOSSIBLE) : fewest[groups][room];
+          if (own + costs[x] < inside[i]) {
+            inside[i] = own + costs[x];
+            choice[i] = { groups, shares, room, x };
+          }
+        }
+      }
+    }
+
+    // One-sided: the inside plus one end gap, when the other is shared.
+    const oneSided = new Array(inside.length).fill(IMPOSSIBLE);
+    const insideForOne = new Array(inside.length).fill(-1);
+    for (let o = 0; o < oneSided.length; o++) {
+      for (let i = 0; i < inside.length; i++) {
+        const gap = o + maxGapUnits - i;     // it starts at insideLow + maxGapUnits
+        if (fold.insideLow + maxGapUnits + o < fold.oneSidedLow) continue;
+        if (gap >= fold.minGapUnits && gap <= maxGapUnits && inside[i] < oneSided[o]) { oneSided[o] = inside[i]; insideForOne[o] = i; }
+      }
+    }
+
+    // The outside: the inside plus two end gaps. It starts at insideLow + 2 * maxGapUnits.
+    const outside = new Array(inside.length).fill(IMPOSSIBLE);
+    const insideFor = new Array(outside.length).fill(-1);
+    for (let o = 0; o < outside.length; o++) {
+      const outsideLength = fold.insideLow + 2 * maxGapUnits + o;
+      if (outsideLength < fold.outsideLow) continue;
+      for (let i = 0; i < inside.length; i++) {
+        if (inside[i] >= IMPOSSIBLE) continue;
+        const insideLength = fold.insideLow + i;
+        const gaps = outsideLength - insideLength;
+        if (gaps < 2 * fold.minGapUnits || gaps > 2 * maxGapUnits) continue;
+        const cost = inside[i] + OFF_CENTRE_COST * Math.abs((outsideLength + insideLength) * unit - 2 * fold.span);
+        if (cost < outside[o]) { outside[o] = cost; insideFor[o] = i; }
+      }
+    }
+    plans[f] = { inside, choice, outside, insideFor, oneSided, insideForOne, picks };
+
+    if (nesting.parentOf[f] < 0) {
+      let best = IMPOSSIBLE;
+      let bestInside = -1;
+      for (let i = 0; i < inside.length; i++) {
+        // Counted as centred when its end gaps could be centred ones inside a setup.
+        const gap = fold.span - (fold.insideLow + i) * unit;
+        const off = Math.max(0, fold.minGapUnits * unit - gap, gap - maxGapUnits * unit);
+        const cost = inside[i] + OFF_CENTRE_COST * off;
+        if (cost < best) { best = cost; bestInside = i; }
+      }
+      if (bestInside < 0) return null;
+      bedCost += best;
+      bedChoice.push([f, bestInside]);
+    }
+  }
+
+  // Read back the choices, from the longest folds down.
+  const groupsOf = new Array(foldCount).fill(0);
+  const sharesOf = new Array(foldCount).fill(0);
+  const sizesOf = folds.map(() => []);
+  function readBack(f, i) {
+    const { choice, picks } = plans[f];
+    const { groups, shares, room, x } = choice[i];
+    groupsOf[f] = groups;
+    if (groups > 0) sizesOf[f] = diesFor(groups, room);
+    let left = x;
+    let sharesLeft = shares;
+    for (let c = childrenOf[f].length - 1; c >= 0; c--) {
+      const child = childrenOf[f][c];
+      const picked = picks[c][sharesLeft][left];
+      const share = picked % 3;
+      const length = (picked - share) / 3;
+      left -= length;
+      sharesLeft -= share;
+      sharesOf[child] = share;
+      readBack(child, share === 2 ? length : share === 1 ? plans[child].insideForOne[length] : plans[child].insideFor[length]);
+    }
+  }
+  bedChoice.forEach(([f, i]) => readBack(f, i));
+  return { dieCount: Math.floor(bedCost + 1e-9), groupsOf, sharesOf, sizesOf };
 }
 
 // Lets Node.js load this file for testing.
-if (typeof module !== 'undefined') module.exports = { findBestNesting };
+if (typeof module !== 'undefined') module.exports = { listNestings, fewestDiesForNesting };

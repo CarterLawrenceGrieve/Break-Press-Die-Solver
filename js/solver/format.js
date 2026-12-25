@@ -1,5 +1,5 @@
 // =====================================================================
-// Solver part 2 of 7: showing lengths as text
+// Solver part 2 of 8: showing lengths as text
 // Used by the solver's messages and by the page.
 // =====================================================================
 
