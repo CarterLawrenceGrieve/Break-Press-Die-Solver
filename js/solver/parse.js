@@ -28,16 +28,21 @@ function parseLength(text) {
 // Reads the list of fold lengths. Items are separated by commas, semicolons,
 // tabs or new lines. "12 x 2" means two folds of 12 inches. "27 @ .16"
 // gives that fold its own metal thickness (here 0.16"); the two can be
-// combined, as "27 x 2 @ .16" or "27 @ .16 x 2".
-// Returns { folds: [{ length, thickness }...],
+// combined, as "27 x 2 @ .16" or "27 @ .16 x 2". "***" splits the list into
+// groups that should not nest in each other.
+// Returns { folds: [{ length, thickness, group }...],
 //           unreadable: [items that could not be read] },
-// where thickness is null for folds typed without one.
+// where thickness is null for folds typed without one, and group counts the
+// "***" lines that have folds on both sides: 0 above the first, then 1, ...
 function parseFoldList(text) {
   const folds = [];
   const unreadable = [];
-  for (const piece of String(text).split(/[,;\n\t]+/)) {
+  let group = 0;
+  let newGroup = false;
+  for (const piece of String(text).replace(/\*{3,}/g, '\n***\n').split(/[,;\n\t]+/)) {
     const item = piece.trim();
     if (!item) continue;
+    if (item === '***') { newGroup = folds.length > 0; continue; }
 
     let lengthText = item;
     let thicknessText = null;
@@ -59,7 +64,8 @@ function parseFoldList(text) {
     const thickness = thicknessText === null ? null : parseLength(thicknessText);
     const thicknessReadable = thickness === null || (isFinite(thickness) && thickness >= 0);
     if (isFinite(length) && length > 0 && thicknessReadable) {
-      for (let i = 0; i < repeat; i++) folds.push({ length, thickness });
+      if (newGroup && repeat) { group++; newGroup = false; }
+      for (let i = 0; i < repeat; i++) folds.push({ length, thickness, group });
     } else {
       unreadable.push(item);
     }

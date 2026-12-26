@@ -23,7 +23,7 @@
 //   * the total number of dies is as small as possible.
 //
 // All lengths are in inches. The solver is spread over these files, which
-// index.html loads in this order (this one last):
+// index.html loads in this order (setups.js comes after this one):
 //   parse.js           reading what the user typed
 //   format.js          showing lengths as text
 //   die-tables.js      the fewest-dies tables
@@ -32,13 +32,14 @@
 //   linear-program.js  the arithmetic behind the exact positions
 //   placement.js       exact positions
 //   check.js           checking every rule
+//   setups.js          keeping *** groups apart, and the simpler layouts
 // None of them has page code, so they can be run and tested on their own
 // with Node.js: require('./js/solver/solve.js') gives the whole solver.
 // =====================================================================
 
 if (typeof module !== 'undefined') {
   var { parseLength, parseFoldList, parseDieStock } = require('./parse.js');
-  var { formatInches } = require('./format.js');
+  var { formatInches, markLength, showLengths } = require('./format.js');
   var { buildDieTables } = require('./die-tables.js');
   var { listNestings, fewestDiesForNesting } = require('./nesting.js');
   var { createStockSearch } = require('./stock.js');
@@ -50,15 +51,19 @@ if (typeof module !== 'undefined') {
 const SIDE_CLEARANCE = 1 / 16;
 
 // input = {
-//   folds:         [fold lengths, or { length, thickness } objects],
+//   folds:         [fold lengths, or { length, thickness, group } objects];
+//                  folds in different groups never nest in each other,
 //   stock:         [{ size, quantity }]   (or dies: [sizes], all unlimited),
 //   endGap:        end-of-fold gap (the narrowest a gap at a fold end may be),
 //   maxGap:        largest gap allowed under a fold,
 //   bedLength:     press brake length,
-//   sideClearance: least room each side of the metal (1/16" when left out)
+//   sideClearance: least room each side of the metal (1/16" when left out),
+//   maxLevels:     most folds stacked inside each other (no limit when left out),
+//   timeLimit:     most time to search, in ms (4000 when left out)
 // }
 //
-// Returns either { ok: false, errors: [messages] } or a finished layout,
+// Returns either { ok: false, errors: [messages] }, where showLengths() in
+// format.js turns each message into text, or a finished layout,
 // described at the bottom of this function.
 function solveLayout(input) {
   if (input.stock) input = { ...input, dies: input.stock.map(die => die.size) };
@@ -77,15 +82,15 @@ function solveLayout(input) {
   if (inputErrors.length) return { ok: false, errors: inputErrors };
 
   // Each fold as { length, thickness }; a plain number has no thickness.
-  const typedFolds = input.folds.map(fold => (typeof fold === 'number' ? { length: fold, thickness: 0 } : { length: fold.length, thickness: fold.thickness || 0 }));
-  const nameOf = fold => formatInches(fold.length) + (fold.thickness ? ' @ ' + formatInches(fold.thickness) : '');
+  const typedFolds = input.folds.map(fold => (typeof fold === 'number' ? { length: fold, thickness: 0, group: 0 } : { length: fold.length, thickness: fold.thickness || 0, group: fold.group || 0 }));
+  const nameOf = fold => markLength(fold.length) + (fold.thickness ? ' @ ' + markLength(fold.thickness) : '');
   const foldErrors = [];
   for (const fold of typedFolds) {
     const roomNeeded = fold.thickness + sideClearance;  // past the last die of a setup
     const message = fold.thickness < 0
       ? `Metal thickness on break ${nameOf(fold)} cannot be negative.`
       : roomNeeded > maxGap + TOLERANCE
-        ? `Break ${nameOf(fold)} needs at least ${formatInches(roomNeeded)} past the last punch (the metal plus ${formatInches(sideClearance)}), but the clearance gap maximum is ${formatInches(maxGap)}.`
+        ? `Break ${nameOf(fold)} needs at least ${markLength(roomNeeded)} past the last punch (the metal plus ${markLength(sideClearance)}), but the clearance gap maximum is ${markLength(maxGap)}.`
         : fold.thickness >= fold.length
           ? `Metal thickness on break ${nameOf(fold)} must be less than the break length.`
           : null;
@@ -94,24 +99,24 @@ function solveLayout(input) {
   if (foldErrors.length) return { ok: false, errors: foldErrors };
 
   // --- Step 2: list each different fold once, longest first -----------
-  // Folds with the same length and thickness use the same span of dies, so
+  // Folds of one group with the same length and thickness use the same span of dies, so
   // they are merged and counted.
   //   length  the fold as typed (its outside length)
   //   span    between the centrelines of the metal at its two ends
   //   keep    the least distance from a centreline to a die
   //   minGap  the narrowest gap its ends fit in
   const folds = [];
-  for (const { length, thickness } of typedFolds.slice().sort((a, b) => b.length - a.length || a.thickness - b.thickness)) {
-    const same = folds.find(fold => Math.abs(fold.length - length) < 1e-6 && Math.abs(fold.thickness - thickness) < 1e-6);
+  for (const { length, thickness, group } of typedFolds.slice().sort((a, b) => b.length - a.length || a.thickness - b.thickness)) {
+    const same = folds.find(fold => Math.abs(fold.length - length) < 1e-6 && Math.abs(fold.thickness - thickness) < 1e-6 && fold.group === group);
     if (same) { same.count++; continue; }
     const keep = sideClearance + thickness / 2;
-    folds.push({ length, thickness, span: length - thickness, keep, minGap: Math.max(endGap, 2 * keep), count: 1 });
+    folds.push({ length, thickness, group, span: length - thickness, keep, minGap: Math.max(endGap, 2 * keep), count: 1 });
   }
   const foldCount = folds.length;
 
   const tooLong = folds.find(fold => fold.span > bedLength + TOLERANCE);
   if (tooLong) {
-    return { ok: false, errors: [`Break ${nameOf(tooLong)} (${formatInches(tooLong.span)} between its metal centerlines) is longer than the ram (${formatInches(bedLength)}).`] };
+    return { ok: false, errors: [`Break ${nameOf(tooLong)} (${markLength(tooLong.span)} between its metal centerlines) is longer than the ram (${markLength(bedLength)}).`] };
   }
 
   // --- Step 3: die sizes (largest first) and how many of each we have --
@@ -161,7 +166,7 @@ function solveLayout(input) {
   }
   const setup = {
     folds, foldCount, dieSizes, quantityAvailable, endGap, maxGap, bedLength, sideClearance, TOLERANCE,
-    gridStep, unit, unitSteps, maxGapUnits, outerGap,
+    gridStep, unit, unitSteps, maxGapUnits, outerGap, maxLevels: input.maxLevels,
     minGapUnits: Math.ceil(endGap / unit - 1e-6),
     maxGapSteps: Math.floor(maxGap / gridStep + 1e-6),
     dieSizeSteps: dieSizes.map(size => Math.max(1, Math.round(size / gridStep))),
@@ -170,14 +175,14 @@ function solveLayout(input) {
 
   // --- Step 5: find the best layout ---------------------------------------
   const tables = buildDieTables(setup);
-  const nestings = listNestings(setup, tables);
+  const nestingLists = listNestings(setup, tables);
 
-  // Goes through the nestings, best first, and keeps the layout with the
+  // Goes through each list of nestings, best first, and keeps the layout with the
   // fewest dies, then the fewest setups, then the metal closest to centre.
   // Returns { best, timedOut }.
   function findLayout(useStock) {
     const thisSetup = useStock ? setup : { ...setup, quantityAvailable: dieSizes.map(() => Infinity) };
-    const deadline = Date.now() + 4000; // give up after about 4 seconds
+    let deadline = Date.now() + (input.timeLimit || 4000); // give up after about 4 seconds
     let calls = 0;
     let timedOut = false;
     const outOfTime = () => {
@@ -188,6 +193,7 @@ function solveLayout(input) {
     const CENTRED = 1e-6;
     let best = null;
     let triesForCentre = 0;
+    let triedOthers = false;
 
     // The most dies a plan with this many setups may use and still be better.
     const mostDies = setups => {
@@ -211,7 +217,13 @@ function solveLayout(input) {
       return true;
     }
 
-    for (const nesting of nestings) {
+    for (const list of nestingLists) for (const nesting of list) {
+      if (list !== nestingLists[0] && !triedOthers) {
+        // The plain chains are done: a little more time for the other nestings.
+        triedOthers = true;
+        timedOut = false;
+        deadline = Date.now() + 1500;
+      }
       if (best && nesting.lowest > best.dieCount) break;
       if (nesting.lowest > mostDies(nesting.setups)) continue;
       calls = 255; // look at the clock for every nesting
@@ -235,7 +247,7 @@ function solveLayout(input) {
 
   // --- Step 6: no layout: say why -----------------------------------------
   if (!result) {
-    if (input.isInnerCheck) return { ok: false, errors: ['These breaks cannot all be fitted together.'] };
+    if (input.isInnerCheck) return { ok: false, timedOut, errors: ['These breaks cannot all be fitted together.'] };
     const stockIsLimited = quantityAvailable.some(quantity => isFinite(quantity));
     const unlimited = stockIsLimited ? findLayout(false).best : null;
     return { ok: false, errors: unlimited ? explainShortStock(unlimited) : [explainWhyBreaksDoNotFit()] };
@@ -251,7 +263,7 @@ function solveLayout(input) {
     const shortSizes = Object.keys(countBySize).map(Number)
       .filter(size => countBySize[size] > (stockBySize.get(size) ?? Infinity))
       .sort((a, b) => b - a);
-    const shortList = shortSizes.map(size => countBySize[size] + ' × ' + formatInches(size) + ' (you have ' + stockBySize.get(size) + ')').join(', ');
+    const shortList = shortSizes.map(size => countBySize[size] + ' × ' + markLength(size) + ' (you have ' + stockBySize.get(size) + ')').join(', ');
     messages.push(`With unlimited punches the best layout uses ${unlimited.placedDies.length} punches` + (shortSizes.length ? `, including ${shortList}.` : '.') +
       ' Add more punches of those sizes, add another size, or change the breaks.');
     return messages;
@@ -268,13 +280,13 @@ function solveLayout(input) {
     // (a) A break that is impossible on its own, with any number of dies.
     const impossible = folds.filter(fold => !works([fold]));
     if (impossible.length) {
-      return `No combination of the listed punches fits break ${impossible.map(nameOf).join(', ')}. Each end needs at least ${formatInches(sideClearance)} between the metal and the last punch and can reach at most ${formatInches(maxGap)} past it, with gaps between punches no wider than ${formatInches(maxGap)}. Try adding a smaller punch size.`;
+      return `No combination of the listed punches fits break ${impossible.map(nameOf).join(', ')}. Each end needs at least ${markLength(sideClearance)} between the metal and the last punch and can reach at most ${markLength(maxGap)} past it, with gaps between punches no wider than ${markLength(maxGap)}. Try adding a smaller punch size.`;
     }
 
     // (b) A break too thick for a gap between punches.
     const thick = folds.filter(fold => fold.minGap > maxGap + TOLERANCE);
     if (thick.length) {
-      return `Break ${thick.map(nameOf).join(', ')} is too thick for a gap between punches (it needs ${formatInches(Math.max(...thick.map(fold => fold.minGap)))}, and the clearance gap maximum is ${formatInches(maxGap)}), so its ends can only be at the outside of a setup. ` +
+      return `Break ${thick.map(nameOf).join(', ')} is too thick for a gap between punches (it needs ${markLength(Math.max(...thick.map(fold => fold.minGap)))}, and the clearance gap maximum is ${markLength(maxGap)}), so its ends can only be at the outside of a setup. ` +
         'These breaks cannot be arranged that way. Try a wider clearance gap maximum, or bend it in a separate setup.';
     }
 
@@ -283,8 +295,8 @@ function solveLayout(input) {
       for (let b = a + 1; b < foldCount && Date.now() < deadline; b++) {
         const widthNeeded = folds[a].span + folds[b].span;
         if (widthNeeded <= bedLength + TOLERANCE || works([folds[a], folds[b]])) continue;
-        return `Breaks ${nameOf(folds[a])} and ${nameOf(folds[b])} cannot nest with the listed punches, and side by side they need at least ${formatInches(widthNeeded)} of ram, but the ram is ${formatInches(bedLength)}. ` +
-          `Their lengths are ${formatInches(folds[a].length - folds[b].length)} apart: too much for their ends to share gaps, or too little for a punch to fit between them. ` +
+        return `Breaks ${nameOf(folds[a])} and ${nameOf(folds[b])} cannot nest with the listed punches, and side by side they need at least ${markLength(widthNeeded)} of ram, but the ram is ${markLength(bedLength)}. ` +
+          `Their lengths are ${markLength(folds[a].length - folds[b].length)} apart: too much for their ends to share gaps, or too little for a punch to fit between them. ` +
           'Try a smaller punch size, a wider clearance gap maximum, a wider ram, or change one of these lengths.';
       }
     }
@@ -353,4 +365,4 @@ function solveLayout(input) {
 }
 
 // Lets Node.js load the whole solver for testing.
-if (typeof module !== 'undefined') module.exports = { solveLayout, parseDieStock, parseFoldList, parseLength, formatInches };
+if (typeof module !== 'undefined') module.exports = { solveLayout, parseDieStock, parseFoldList, parseLength, formatInches, showLengths };

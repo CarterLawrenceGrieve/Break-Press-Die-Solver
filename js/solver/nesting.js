@@ -38,10 +38,19 @@
 
 // Lists every way of nesting the folds that is not hopeless, with a quick
 // lower limit on its dies, best first. Going from longest to shortest, each
-// fold sits inside a longer fold or on the ram. With up to 9 different folds
-// every combination is tried; above that, only the plain chain (each fold
-// inside the next longer one, or on the ram).
-// Returns [{ parentOf, setups, lowest }].
+// fold sits inside a longer fold or on the ram. Folds in different groups
+// (typed above and below a ***) never nest in each other.
+//
+// n folds can nest in up to n factorial ways. Up to 362,880 ways (9 folds, or
+// more when *** splits them into groups) are all listed. Above that, first
+// the plain chains (each fold inside the next longer one, or on the ram), then
+// as many others as LISTING_TIME allows.
+//
+// setup.maxLevels, when given, is the most folds that may be stacked inside
+// each other (1 = nothing nested). The simpler layouts use it (see setups.js).
+// Returns one or two lists of { parentOf, setups, lowest }: every nesting, or
+// the plain chains and then the others.
+const LISTING_TIME = 1000; // ms
 function listNestings(setup, tables) {
   const { foldCount, bedLength, unit, unitSteps, endGap, maxGap, outerGap, TOLERANCE } = setup;
   // Rounded the generous way here, so that no nesting is ruled out by rounding.
@@ -59,7 +68,9 @@ function listNestings(setup, tables) {
   const childrenInsideLow = new Array(foldCount).fill(0);
   const childrenOutsideLow = new Array(foldCount).fill(0);
   const childrenOutsideHigh = new Array(foldCount).fill(0);
-  const nestings = [];
+  const levelOf = new Array(foldCount).fill(1);
+  const maxLevels = setup.maxLevels || Infinity;
+  const groupOf = setup.folds.map(fold => fold.group || 0);
   let lengthOnBed = 0;
   let setups = 0;
 
@@ -79,27 +90,50 @@ function listNestings(setup, tables) {
     return best;
   }
 
-  const tryEveryNesting = foldCount <= 9;
-  function placeFold(f) {
-    if (f === foldCount) {
-      let lowest = 0;
-      for (let i = 0; i < foldCount; i++) {
-        lowest += lowestFor(i);
-        if (lowest >= IMPOSSIBLE) return;
-      }
-      nestings.push({ parentOf: Int8Array.from(parentOf), setups, lowest });
-      return;
-    }
+  // Kept by lower limit and number of setups. There can be hundreds of
+  // thousands, and only the best are ever looked at, so each list has a limit.
+  const MOST_ALIKE = 20000;
+  let kept = new Map();
+  function keep(lowest) {
+    if (lowest >= IMPOSSIBLE) return;
+    const key = lowest * 256 + setups;
+    if (!kept.has(key)) kept.set(key, []);
+    const alike = kept.get(key);
+    if (alike.length < MOST_ALIKE) alike.push({ parentOf: Int8Array.from(parentOf), setups, lowest });
+  }
+
+  // lows[i] = lowestFor(i) with the smaller folds placed in it so far, and
+  // "total" is their sum. Only the fold that gets a new one inside it changes.
+  const emptyLows = folds.map((_, f) => lowestFor(f));
+  const lows = new Array(foldCount).fill(0);
+  let chainsOnly = false;
+  let deadline = Infinity;
+  let calls = 0;
+  let outOfTime = false;
+  function placeFold(f, total) {
+    if (f === foldCount) { keep(total); return; }
+    if ((++calls & 1023) === 0 && Date.now() > deadline) outOfTime = true;
+    if (outOfTime) return;
+    lows[f] = emptyLows[f];
     const fold = folds[f];
-    for (let parent = f - 1; parent >= (tryEveryNesting ? 0 : f - 1) && parent >= 0; parent--) {
+    let sameGroup = 0;
+    for (let parent = f - 1; parent >= 0; parent--) {
+      if (groupOf[parent] !== groupOf[f]) continue;
+      if (chainsOnly && ++sameGroup > 1) break;
+      if (levelOf[parent] >= maxLevels) continue;
       const insideNeeded = childrenInsideLow[parent] + fold.insideLow + childCount[parent] * minGapUnits;
       if (insideNeeded > folds[parent].insideHigh) continue; // no room left in it
       parentOf[f] = parent;
+      levelOf[f] = levelOf[parent] + 1;
       childCount[parent]++;
       childrenInsideLow[parent] += fold.insideLow;
       childrenOutsideLow[parent] += fold.outsideLow;
       childrenOutsideHigh[parent] += fold.outsideHigh;
-      placeFold(f + 1);
+      const before = lows[parent];
+      lows[parent] = lowestFor(parent);
+      placeFold(f + 1, total - before + lows[parent] + emptyLows[f]);
+      lows[parent] = before;
+      lows[f] = emptyLows[f];
       childCount[parent]--;
       childrenInsideLow[parent] -= fold.insideLow;
       childrenOutsideLow[parent] -= fold.outsideLow;
@@ -107,15 +141,26 @@ function listNestings(setup, tables) {
     }
     if (lengthOnBed + fold.span <= bedLength + TOLERANCE) {
       parentOf[f] = -1;
+      levelOf[f] = 1;
       lengthOnBed += fold.span;
       setups++;
-      placeFold(f + 1);
+      placeFold(f + 1, total + emptyLows[f]);
       setups--;
       lengthOnBed -= fold.span;
     }
   }
-  placeFold(0);
-  return nestings.sort((a, b) => a.lowest - b.lowest || a.setups - b.setups);
+  const ways = groupOf.reduce((product, group, f) => product * groupOf.slice(0, f + 1).filter(other => other === group).length, 1);
+  const listThem = () => {
+    kept = new Map();
+    placeFold(0, 0);
+    return [...kept.keys()].sort((a, b) => a - b).flatMap(key => kept.get(key));
+  };
+  if (ways <= 362880) return [listThem()];   // 9 factorial
+  chainsOnly = true;
+  const chains = listThem();
+  chainsOnly = false;
+  deadline = Date.now() + LISTING_TIME;
+  return [chains, listThem()];
 }
 
 // The fewest dies for one nesting, with unlimited stock, working from the

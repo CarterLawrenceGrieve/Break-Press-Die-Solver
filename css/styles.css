@@ -23,7 +23,7 @@ form label{display:block;font-weight:600;margin:14px 0 4px}
 form label:first-child{margin-top:0}
 form small{display:block;color:var(--mute);font-size:13px;margin:0 0 6px}
 input,textarea{font:16px Barlow,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:10px;width:100%}
-textarea{min-height:76px;resize:vertical}
+textarea{min-height:76px;max-height:480px;resize:vertical}
 input:focus-visible,textarea:focus-visible,button:focus-visible{outline:3px solid var(--fold);outline-offset:1px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .chk{display:flex;gap:10px;align-items:center;font-weight:500!important}
@@ -66,3 +66,12 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
 @media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}.out{order:-1}}
 @media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.figs .big{font-size:32px}}
 [hidden]{display:none!important}
+.offer{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0 0 10px;padding:8px 12px;border-left:4px solid var(--gap);background:var(--bg);border-radius:4px;font-size:15px}
+dialog{width:min(1240px,94vw);max-height:92vh;overflow:auto;padding:18px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px}
+dialog::backdrop{background:rgb(0 0 0/.5)}
+#simplerComparison{width:auto;margin-bottom:14px}
+#simplerDrawing{display:block}
+#simplerDrawing text{font:600 13px Barlow,sans-serif;fill:var(--ink)}
+#simplerDrawing .lbl{paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+#simplerDrawing .hover{fill:transparent}
+#simplerDrawing .hover:hover{stroke:var(--ink);stroke-width:1.5}

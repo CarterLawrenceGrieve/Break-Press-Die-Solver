@@ -161,8 +161,10 @@ function placeDiesAndFolds(setup, plan) {
   }
 
   const rows = [];
-  for (let f = 0; f < folds.length; f++) {
-    if (parentOf[f] >= 0) continue;
+  // Longest first, with the setups of each group (see ***) kept together.
+  const onRam = folds.map((_, f) => f).filter(f => parentOf[f] < 0)
+    .sort((a, b) => (folds[a].group || 0) - (folds[b].group || 0) || a - b);
+  for (const f of onRam) {
     const row = bestRow(f);
     if (!row) return null;
     const left = Math.min(...row.folds.map(fold => fold.start));

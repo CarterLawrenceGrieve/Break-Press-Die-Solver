@@ -23,7 +23,7 @@
 <header>
   <div>
     <h1>Closing Bend Punch Calculator</h1>
-    <p>Enter your closing bend lengths and the punch sizes available.  Results: one punch arrangement where both ends of each break land in a clearance gap, using as few punches as possible.</p>
+    <p>Enter outside dimension at each closing bend and available punches.  Results: Punch arrangement where both ends of each break land in a clearance gap, using as few punches as possible.</p>
   </div>
   <div class="figs" id="headlineFigures" aria-live="polite"></div>
 </header>
@@ -35,11 +35,11 @@
     <label class="chk" for="useGauge"><input type="checkbox" id="useGauge">Calculate with gauge?</label>
     <div id="gaugeFields" hidden>
       <label for="defaultThickness">Default metal thickness</label>
-      <small>Inches. Used for every bend typed without its own thickness. The metal plus 1/16 on each side should fit within the clearance gap maximum.</small>
+      <small>Inches. Used for every bend typed without its own thickness. The metal plus <span data-inches="0.0625">1/16"</span> on each side should fit within the clearance gap maximum.</small>
       <input id="defaultThickness" inputmode="decimal">
     </div>
     <label for="folds">Closing Bend Lengths</label>
-    <small>Outside lengths in inches, separated by commas or new lines. Fractions work: 12 3/4, 5/8.<span id="thicknessHelp" hidden> To give one bend its own metal thickness, add @ and the thickness: 27 @ .16.</span></small>
+    <small>Outside lengths in inches, separated by commas or new lines. Fractions work: 12 3/4, 5/8. A line with *** keeps the bends above it and below it in separate setups.<span id="thicknessHelp" hidden> To give one bend its own metal thickness, add @ and the thickness: 27 @ .16.</span></small>
     <textarea id="folds" spellcheck="false"></textarea>
     <p class="note" id="thicknessIgnored" hidden>Thickness after @ is ignored until "Calculate with gauge?" is checked.</p>
     <label for="dies">Punches in stock</label>
@@ -57,13 +57,15 @@
     <details>
       <summary>How the plan is built</summary>
       <ul class="rules">
-        <li>Break lengths are outside lengths. The centerline of the metal at each end is half the thickness in from the end, so a break of length X and thickness T has its gap centers X − T apart (exactly X apart with no thickness, or with "Calculate with gauge?" unchecked).</li>
-        <li>The metal centerline at each break end sits in the center of its clearance gap where possible. When it saves punches, or makes a layout possible, it moves off center, but the metal always keeps at least 1/16" from the punch on each side. So the centerline is never closer to a punch than 1/16" plus half the thickness.</li>
-        <li>A clearance gap is at least the clearance gap minimum wide and at most the maximum. Thicker metal opens it further: it is never narrower than the thickness plus 1/8".</li>
-        <li>Every gap under a break is no wider than the clearance gap maximum. At the outside ends of a setup, the metal keeps the same 1/16" from the last punch, and its outer face reaches no more than the clearance gap maximum past it.</li>
-        <li>Smaller breaks nest inside larger ones and can be placed anywhere along them; breaks of the same length and thickness share one span. Ends of different breaks can share a gap, at the same spot or a little apart, as long as each keeps its own 1/16" on both sides.</li>
-        <li>It never uses more of a punch size than you have in stock. It picks the fewest punches first. When two layouts use the same number of punches, it picks the one with fewer separate setups, so breaks nest inside each other unless setting them side by side saves punches. The setup starts at the left end of the ram (0").</li>
-        <li>Slack is spread across the gaps between punches inside a span, and clearance gaps at break ends are kept narrow unless opening them saves punches or lets the metal sit closer to center.</li>
+        <li>Break lengths are outside dimensions. The middle of the metal sits half its thickness in from each end, so a break's two gaps are its length minus its thickness apart.</li>
+        <li>Each break end lands in a clearance gap with at least <span data-inches="0.0625">1/16"</span> between the metal and the punch on each side. The metal is centered in the gap where possible, and shifts off center when that saves a punch or makes the layout fit.</li>
+        <li>A clearance gap is at least the clearance gap minimum, or the metal thickness plus <span data-inches="0.125">1/8"</span> if that is more. No gap under a break is wider than the clearance gap maximum.</li>
+        <li>At the outside ends of a setup, the metal reaches no more than the clearance gap maximum past the last punch.</li>
+        <li>Shorter breaks nest inside longer ones, and ends of several breaks can share a gap. Breaks with the same length and thickness use the same spot.</li>
+        <li>The plan uses the fewest punches it can find within your stock. Ties go to fewer separate setups, then to metal closest to center.</li>
+        <li>A *** line in the bend list splits it. Breaks above and below never nest in each other, so each part gets its own setups, side by side on the ram. If that does not fit, the page says so and plans all the breaks together.</li>
+        <li>When 4 or more breaks are stacked inside each other, the page looks for a simpler layout: the fewest levels of nesting that fit on the ram, then the fewest punches. It is offered when it removes at least a quarter of the levels.</li>
+        <li>With up to 9 different breaks, the search covers every way of nesting them. With more, there can be too many to cover, so it tries as many as it can. It stops after a few seconds and shows the best layout found, so with a long list a layout with fewer punches may exist.</li>
       </ul>
     </details>
   </form>
@@ -72,17 +74,30 @@
       <div class="drawhead">
         <h2 style="margin:0">Ram Rail</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" id="punchesOnly" aria-pressed="false">Punches only</button>
           <div class="seg"><button type="button" id="zoomSetup" aria-pressed="true">Setup</button><button type="button" id="zoomBed" aria-pressed="false">Total Ram</button></div>
           <div class="seg"><button type="button" id="showDecimals" aria-pressed="true">Decimal</button><button type="button" id="showFractionsButton" aria-pressed="false">Fraction</button></div>
         </div>
       </div>
+      <p class="offer" id="separationNotice" hidden></p>
+      <div class="offer" id="simplerOffer" hidden><span id="simplerOfferText"></span><button type="button" id="simplerOfferButton"></button></div>
       <div class="scroll" id="drawingScroller"><svg id="drawing" role="img" aria-label="Punch arrangement drawing"></svg></div>
       <div id="sizePopup" hidden></div>
-      <div class="legend"><span><i style="background:var(--steel)"></i>Punch</span><span><i style="background:var(--gap)"></i>Clearance Gap</span><span><i style="background:var(--fold)"></i>Break Length</span><span id="metalLegend" hidden><i style="background:var(--metal)"></i>Metal (drawn at least 5px thick; dashed line: its centerline)</span><span>Positions are measured from the left end of the ram.</span><span>Hover over a punch or gap for its size.</span></div>
+      <div class="legend" id="fullLegend"><span><i style="background:var(--steel)"></i>Punch</span><span><i style="background:var(--gap)"></i>Clearance Gap</span><span><i style="background:var(--fold)"></i>Break Length</span><span id="metalLegend" hidden><i style="background:var(--metal)"></i>Metal (drawn at least 5px thick; dashed line: its centerline)</span><span>Positions are measured from the left end of the ram.</span><span>Hover over a punch or gap for its size.</span></div>
+      <div class="legend" id="punchesOnlyLegend" hidden><span>Above each punch: where it starts. Below: where it ends. Measured from the left end of the rail.</span></div>
     </section>
     <div id="results"></div>
   </div>
 </main>
+<dialog id="simplerDialog" aria-labelledby="simplerTitle">
+  <div class="drawhead">
+    <h2 id="simplerTitle" style="margin:0">Simpler layout</h2>
+    <div class="tools" style="margin:0"><button type="button" id="useSimpler">Use this layout</button><button type="button" id="closeSimpler">Close</button></div>
+  </div>
+  <div class="scroll"><table id="simplerComparison"></table></div>
+  <div class="scroll" id="simplerScroller"><svg id="simplerDrawing" role="img" aria-label="Simpler punch arrangement drawing"></svg></div>
+  <p class="note">"Use this layout" puts it on the page with its punch list and setup sheet. You can switch back there.</p>
+</dialog>
 <script src="js/solver/parse.js"></script>
 <script src="js/solver/format.js"></script>
 <script src="js/solver/die-tables.js"></script>
@@ -92,6 +107,7 @@
 <script src="js/solver/placement.js"></script>
 <script src="js/solver/check.js"></script>
 <script src="js/solver/solve.js"></script>
+<script src="js/solver/setups.js"></script>
 <script src="js/ui/drawing.js"></script>
 <script src="js/ui/page.js"></script>
 </body>
