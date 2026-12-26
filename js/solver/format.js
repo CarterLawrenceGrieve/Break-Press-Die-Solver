@@ -20,7 +20,7 @@ function formatInches(value, places = 3) {
     if (numerator === 64) { whole++; numerator = 0; }
     let denominator = 64;
     while (numerator && numerator % 2 === 0) { numerator /= 2; denominator /= 2; }
-    return sign + (numerator ? (whole ? whole + ' ' : '') + numerator + '/' + denominator : whole) + '"';
+    return (whole || numerator ? sign : '') + (numerator ? (whole ? whole + ' ' : '') + numerator + '/' + denominator : whole) + '"';
   }
   return Number(value.toFixed(places)).toString() + '"';
 }

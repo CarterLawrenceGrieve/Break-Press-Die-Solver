@@ -13,12 +13,17 @@
 // pick; it returns the most dies the next one may use (so only better ones
 // are looked for), or -1 to stop.
 //
+// With setup.anySize there is no stock to stay within, and one die of any
+// length fills each group.
+//
 // A gap shared by several folds has one width, but the ranges of those folds
 // are worked out separately, so now and then a pick cannot be positioned.
 // With "wideShared" every shared gap at a fold's end is taken to be maxGap
 // wide, which avoids that but misses layouts that need it narrower.
+if (typeof module !== 'undefined') var { SMALLEST_ANY_SIZE } = require('./any-size.js');
+
 function createStockSearch(setup, tables, outOfTime) {
-  const { folds, foldCount, dieSizes, quantityAvailable, maxGap, outerGap, unit, unitSteps } = setup;
+  const { folds, foldCount, dieSizes, quantityAvailable, maxGap, outerGap, bedLength, unit, unitSteps, anySize } = setup;
   const { leastInRange, IMPOSSIBLE } = tables;
   const EPSILON = 1e-9;
   const MOST_SETS = 400;
@@ -95,7 +100,7 @@ function createStockSearch(setup, tables, outOfTime) {
       // A gap shared with a larger fold may be an outside gap, which can be wider.
       const widest = widestShared(f);
       low = Math.max(low, fold.span + 2 * fold.keep - 2 * widest);
-      high = Math.min(high, fold.span - 2 * fold.keep);
+      high = Math.min(high, fold.span - 2 * fold.keep, bedLength);   // the ram has to hold all its dies
       if (low > high + EPSILON) return false;
       const least = fold.span + 2 * fold.keep;
       const wideEnds = wideShared ? Math.min(2, sharedInside) : 0;
@@ -136,8 +141,13 @@ function createStockSearch(setup, tables, outOfTime) {
         const groups = k + 1 - count;
         if (groups === 0) { choices.push({ set: null, shares, low, high, dieCount: 0 }); continue; }
         const roomLow = fold.span + 2 * fold.keep - 2 * widestShared(f) - high;
-        const roomHigh = fold.span - 2 * fold.keep - low;
+        const roomHigh = Math.min(bedLength, fold.span - 2 * fold.keep) - low;
         if (roomHigh < 0) continue;
+        if (anySize) {
+          const least = groups * SMALLEST_ANY_SIZE;
+          if (least <= roomHigh + EPSILON) choices.push({ set: { counts: [], groups }, shares, dieCount: groups, low: least + low, high: Infinity });
+          continue;
+        }
         for (const set of dieSetsFor(Math.max(0, roomLow), roomHigh, groups)) {
           choices.push({ set, shares, dieCount: set.dieCount, low: set.total + low, high: set.total + (set.dieCount - groups) * maxGap + high });
         }

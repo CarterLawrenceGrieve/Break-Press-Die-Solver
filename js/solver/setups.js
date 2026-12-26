@@ -5,7 +5,10 @@
 //   findSimplerLayout()  a layout with less nesting, for the pop-up
 // =====================================================================
 
-if (typeof module !== 'undefined') var { solveLayout } = require('./solve.js');
+if (typeof module !== 'undefined') {
+  var { solveLayout } = require('./solve.js');
+  var { leastRamFor } = require('./nesting.js');
+}
 
 // Like solveLayout(), but folds in different groups go in separate setups,
 // side by side on the ram. When that cannot be done, the groups are ignored.
@@ -20,7 +23,10 @@ if (typeof module !== 'undefined') var { solveLayout } = require('./solve.js');
 //   'layout'  no arrangement of these dies keeps them apart
 function solveInGroups(input) {
   const longest = new Map();   // group -> its longest fold, between centrelines
-  for (const { length, thickness, group } of input.folds) longest.set(group, Math.max(longest.get(group) || 0, length - thickness));
+  const spanOf = fold => fold.length - fold.thickness;
+  for (const fold of input.folds) {
+    if (!longest.has(fold.group) || spanOf(fold) > spanOf(longest.get(fold.group))) longest.set(fold.group, fold);
+  }
   if (longest.size < 2) return solveLayout(input);
 
   const apart = solveLayout({ ...input, isInnerCheck: true });
@@ -28,8 +34,8 @@ function solveInGroups(input) {
   const together = solveLayout({ ...input, folds: input.folds.map(fold => ({ ...fold, group: 0 })) });
   if (!together.ok) return together;
 
-  const ramNeeded = [...longest.values()].reduce((sum, span) => sum + span, 0);
-  const worksWithMoreDies = () => solveLayout({
+  const ramNeeded = leastRamFor([...longest.values()], input.maxGap);
+  const worksWithMoreDies = () => !input.anySize && solveLayout({
     ...input, stock: input.stock.map(({ size }) => ({ size, quantity: Infinity })), isInnerCheck: true, timeLimit: 1500,
   }).ok;
   const reason = ramNeeded > input.bedLength ? 'ram' : worksWithMoreDies() ? 'stock' : apart.timedOut ? 'time' : 'layout';

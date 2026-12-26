@@ -48,11 +48,11 @@ function checkLayout(setup, placed) {
       const gap = under[d].start - under[d - 1].end;
       if (gap > maxGap + TOLERANCE) problems.push(`Gap of ${formatInches(gap)} inside break ${name}`);
     }
-    if (start < -TOLERANCE || end > bedLength + TOLERANCE) problems.push(`Break ${name} runs off the ram`);
   }
-  if (placedDies.length && (placedDies[0].start < -TOLERANCE || placedDies[placedDies.length - 1].end > bedLength + TOLERANCE)) {
-    problems.push('Punches run off the ram');
-  }
+  // The rail starts at the first punch (0") and the ram has to hold it up to
+  // the last one. Metal may hang past either end (its limit is checked above).
+  if (placedDies.length && Math.abs(placedDies[0].start) > TOLERANCE) problems.push('The first punch is not at 0"');
+  if (placedDies.length && placedDies[placedDies.length - 1].end > bedLength + TOLERANCE) problems.push('Punches run off the ram');
   dieSizes.forEach((size, i) => {
     const used = placedDies.filter(die => Math.abs(die.size - size) < 1e-9).length;
     if (used > quantityAvailable[i]) problems.push('Uses more ' + formatInches(size) + ' punches than in stock');

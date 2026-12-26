@@ -38,7 +38,9 @@ function nestingLevels() {
 }
 
 // The gap around each fold end, as [left edge, right edge], for the yellow
-// highlight. Uses the neighbouring die edges when they are close enough.
+// highlight. Uses the neighbouring die edges when they are close enough. Fold
+// ends past the first or last die of all are left out: nothing has to be set
+// up there, so those gaps are not highlighted.
 function gapsAtFoldEnds() {
   const gaps = [];
   const alreadyDone = new Set();
@@ -54,9 +56,10 @@ function gapsAtFoldEnds() {
         if (die.end <= endPoint + 1e-9) nearestDieEndOnLeft = Math.max(nearestDieEndOnLeft, die.end);
         if (die.start >= endPoint - 1e-9) nearestDieStartOnRight = Math.min(nearestDieStartOnRight, die.start);
       }
-      const left = nearestDieEndOnLeft > -1e9 && endPoint - nearestDieEndOnLeft <= drawn.maxGap + 1e-9
+      if (nearestDieEndOnLeft === -1e9 || nearestDieStartOnRight === 1e9) continue;
+      const left = endPoint - nearestDieEndOnLeft <= drawn.maxGap + 1e-9
         ? nearestDieEndOnLeft : endPoint - drawn.endGap / 2;
-      const right = nearestDieStartOnRight < 1e9 && nearestDieStartOnRight - endPoint <= drawn.maxGap + 1e-9
+      const right = nearestDieStartOnRight - endPoint <= drawn.maxGap + 1e-9
         ? nearestDieStartOnRight : endPoint + drawn.endGap / 2;
       gaps.push([left, right]);
     }
@@ -134,7 +137,8 @@ function spreadLabels(labels, widths, left, right) {
 }
 
 
-// Which stretch of the bed to show, in inches.
+// Which stretch of the bed to show, in inches. 0 is the left end of the first
+// die, and metal can hang past it, so the drawing can start below 0.
 function stretchToShow() {
   const leftmostFoldEnd = Math.min(...drawn.folds.map(fold => fold.start));
   const rightmostFoldEnd = Math.max(...drawn.folds.map(fold => fold.end));
@@ -142,7 +146,10 @@ function stretchToShow() {
     const padding = Math.max(0.75, (rightmostFoldEnd - leftmostFoldEnd) * 0.03);
     return { viewStart: leftmostFoldEnd - padding, viewEnd: rightmostFoldEnd + padding };
   }
-  return { viewStart: 0, viewEnd: drawn.bedLength };
+  return {
+    viewStart: Math.min(0, -drawn.overhangLeft),
+    viewEnd: Math.max(drawn.bedLength, drawn.dies[drawn.dies.length - 1].end + drawn.overhangRight),
+  };
 }
 
 // Lays out one row of labels: where each goes, and whether they are turned.
@@ -166,30 +173,28 @@ function arrangeLabels(labels, width) {
 }
 
 // Draws a row of labels, each with a line to its punch or gap. The line starts
-// at lineStart, bends just past bendAfter, and ends at labelEdge, the side of
-// the row nearest the punches (its top when the row is below them, its bottom
-// when above). Punch sizes are on a steel chip; everything else is plain text.
-function drawLabelRow(row, lineStart, bendAfter, labelEdge) {
-  const away = labelEdge > lineStart ? 1 : -1; // 1 for a row below, -1 for a row above
+// at lineStart, bends just past bendAfter, and ends at top, the top of the row.
+// Punch sizes are on a steel chip; gap sizes are plain text.
+function drawLabelRow(row, lineStart, bendAfter, top) {
   let svgContent = '';
   row.labels.forEach((label, i) => {
     const centre = row.centres[i];
-    svgContent += `<polyline points="${label.target},${lineStart} ${label.target},${bendAfter + 4 * away} ${centre},${labelEdge - 4 * away} ${centre},${labelEdge}" fill="none" stroke="var(--steel)"/>`;
+    svgContent += `<polyline points="${label.target},${lineStart} ${label.target},${bendAfter + 4} ${centre},${top - 4} ${centre},${top}" fill="none" stroke="var(--steel)"/>`;
     const chipWidth = row.sideways ? SIDEWAYS_LABEL_WIDTH - 2 : row.acrossWidths[i] - 3;
     const chipHeight = row.sideways ? row.acrossWidths[i] - 2 : row.height;
-    const top = away > 0 ? labelEdge : labelEdge - chipHeight;
     if (label.isDie) {
       svgContent += `<rect x="${centre - chipWidth / 2}" y="${top}" width="${chipWidth}" height="${chipHeight}" rx="2" fill="var(--steel2)"/>`;
     }
     const position = row.sideways
       ? `transform="translate(${centre + 4.5},${top + chipHeight / 2}) rotate(-90)"`
       : `x="${centre}" y="${top + 13.5}"`;
-    svgContent += `<text ${position} text-anchor="middle" style="fill:${label.isDie ? '#16191c' : label.colour || 'var(--mute)'}">${escapeHtml(label.text)}</text>`;
+    svgContent += `<text ${position} text-anchor="middle" style="fill:${label.isDie ? '#16191c' : 'var(--mute)'}">${escapeHtml(label.text)}</text>`;
   });
   return svgContent;
 }
 
-// The rail the dies sit on (only where the bed actually is).
+// The rail the dies sit on (only where the bed actually is: from the first die
+// to the length of the ram).
 function drawRail(toX, viewStart, viewEnd, railTop) {
   const railStart = toX(Math.max(0, viewStart));
   const railEnd = toX(Math.min(drawn.bedLength, viewEnd));
@@ -222,43 +227,60 @@ function drawDies(toX, pixelsPerInch, dieTop) {
 
 
 // ---------------------------------------------------------------------
-// The "Punches only" drawing: just the punches and their sizes, with where
-// each one starts marked above it and where it ends marked below, measured
-// from the left end of the rail.
+// The "Punches only" drawing: just the punches and their sizes, with a thin
+// line for each one, from 0 (the left end of the first punch) to its right
+// end, labelled with that distance. The shortest line is lowest.
 // ---------------------------------------------------------------------
 
 function drawPunchesOnly(svg, viewStart, viewEnd, pixelsPerInch) {
-  const toX = inches => MARGIN + (inches - viewStart) * pixelsPerInch;
-  const markColour = 'var(--ink)';
-  const startLabels = () => drawn.dies.map(die => ({ text: formatInches(die.start), target: toX(die.start), colour: markColour }));
-  // A punch too narrow to hold its own size has it below, just before its end mark.
-  const endLabels = () => drawn.dies.flatMap(die => {
-    const size = formatInches(die.size);
-    const end = { text: formatInches(die.end), target: toX(die.end), colour: markColour };
-    if (labelInsideDie(die.size * pixelsPerInch, size) !== 'none') return [end];
-    return [{ isDie: true, text: size, target: toX((die.start + die.end) / 2) }, end];
-  });
+  const endLabels = drawn.dies.map(die => formatInches(die.end));
+  const labelWidths = endLabels.map(label => label.length * LABEL_CHARACTER_WIDTH + 10);
 
-  // Draw wider (it scrolls sideways) until both rows of labels fit.
-  while (endLabels().length * SIDEWAYS_LABEL_WIDTH > (viewEnd - viewStart) * pixelsPerInch) pixelsPerInch *= 1.1;
-  const width = Math.round((viewEnd - viewStart) * pixelsPerInch + 2 * MARGIN);
-  const starts = arrangeLabels(startLabels(), width);
-  const ends = arrangeLabels(endLabels(), width);
+  // A distance is written over the right end of its line. One too wide for its
+  // line goes to the left of 0: make room for it there by drawing everything a
+  // little narrower.
+  const drawnWidth = (viewEnd - viewStart) * pixelsPerInch;
+  const outsideWidths = labelWidths.filter((labelWidth, i) => labelWidth > drawn.dies[i].end * pixelsPerInch * 0.7);
+  const extraMargin = Math.max(0, Math.max(0, ...outsideWidths) - MARGIN + viewStart * pixelsPerInch);
+  pixelsPerInch = Math.max(pixelsPerInch * (drawnWidth - extraMargin) / drawnWidth, zoomMode === 'setup' ? 9 : 0);
 
-  const startsBottom = 8 + starts.height;
-  const dieTop = startsBottom + starts.lineHeight;
+  const toX = inches => MARGIN + extraMargin + (inches - viewStart) * pixelsPerInch;
+  // Sizes of the punches too narrow to hold their own go below the rail.
+  const sizeLabels = () => drawn.dies
+    .filter(die => labelInsideDie(die.size * pixelsPerInch, formatInches(die.size)) === 'none')
+    .map(die => ({ isDie: true, text: formatInches(die.size), target: toX((die.start + die.end) / 2) }));
+  // Draw wider (it scrolls sideways) until they fit.
+  while (sizeLabels().length * SIDEWAYS_LABEL_WIDTH > (viewEnd - viewStart) * pixelsPerInch) pixelsPerInch *= 1.1;
+  const width = Math.round(toX(viewEnd) + MARGIN);
+  const sizes = arrangeLabels(sizeLabels(), width);
+
+  const rowHeight = drawn.dies.length > 15 ? 17 : 22;
+  const dieTop = 8 + drawn.dies.length * rowHeight + 12;
   const railTop = dieTop + DIE_HEIGHT;
-  const endsTop = railTop + RAIL_HEIGHT + ends.lineHeight;
-  const height = endsTop + ends.height + 8;
+  const sizesTop = railTop + RAIL_HEIGHT + sizes.lineHeight;
+  const height = sizes.labels.length ? sizesTop + sizes.height + 8 : railTop + RAIL_HEIGHT + 8;
+
+  const zero = toX(0);
+  const line = (x1, y1, x2, y2, lineWidth) =>
+    `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--steel2)" stroke-width="${lineWidth}"/>`;
+  let svgContent = drawRail(toX, viewStart, viewEnd, railTop) + drawDies(toX, pixelsPerInch, dieTop);
+  // One line down at 0 for all of them, from the top row to the first punch.
+  svgContent += line(zero, 8 + rowHeight, zero, dieTop, 1);
+  drawn.dies.forEach((die, i) => {
+    const end = toX(die.end);
+    const y = 8 + (drawn.dies.length - i) * rowHeight;
+    svgContent += line(zero, y, end, y, 1.5) + line(end, y, end, dieTop, 1);
+    svgContent += line(zero, y - 4, zero, y + 4, 1.5) + line(end, y - 4, end, y + 4, 1.5);
+    const fits = end - zero >= labelWidths[i];
+    svgContent += `<text class="lbl" x="${fits ? end - 5 : zero - 6}" y="${fits ? y - 4 : y + 4.5}" text-anchor="end">${escapeHtml(endLabels[i])}</text>`;
+  });
 
   svg.setAttribute('width', width);
   svg.setAttribute('height', height);
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  svg.innerHTML = drawRail(toX, viewStart, viewEnd, railTop)
-    + drawDies(toX, pixelsPerInch, dieTop)
-    + drawLabelRow(starts, dieTop, dieTop, startsBottom)
-    + drawLabelRow(ends, railTop, railTop + RAIL_HEIGHT, endsTop)
-    + punchHoverAreas(toX, dieTop, railTop);
+  svg.innerHTML = svgContent
+    + drawLabelRow(sizes, railTop, railTop + RAIL_HEIGHT, sizesTop)
+    + punchHoverAreas(toX, dieTop, railTop, die => `Right end at ${formatInches(die.end)}`);
 }
 
 
@@ -365,7 +387,15 @@ function drawDieRail(shown = layout, svg = element('drawing'), scroller = elemen
 
     const label = breakLabel(fold.length, thickness) + (fold.count > 1 ? ' ×' + fold.count : '');
     const row = foldLabelRows[levels[position]] = foldLabelRows[levels[position]] || { y: y - 5, labels: [] };
-    row.labels.push({ text: label, target: (left + right) / 2 });
+    // Over the middle of the line. A label wider than its fold is moved to stay
+    // inside the setup, clear of the metal at the setup's ends. With no room for
+    // that, it goes over the middle of the setup.
+    let outer = fold;
+    while (outer.parentIndex >= 0) outer = drawn.folds.find(other => other.index === outer.parentIndex);
+    const labelRoom = (label.length * LABEL_CHARACTER_WIDTH) / 2 + SMALLEST_METAL + 2;
+    const [leftmost, rightmost] = [toX(outer.start) + labelRoom, toX(outer.end) - labelRoom];
+    const middle = (left + right) / 2;
+    row.labels.push({ text: label, target: leftmost <= rightmost ? Math.min(rightmost, Math.max(leftmost, middle)) : (leftmost + rightmost) / 2 });
   });
 
   // Fold labels go over the middle of their lines, moved aside where two in
@@ -408,8 +438,8 @@ function hoverArea(left, right, top, bottom, kind, size, detail) {
 
 const fromTo = item => `${formatInches(item.start)} to ${formatInches(item.end)}`;
 
-function punchHoverAreas(toX, top, bottom) {
-  return drawn.dies.map(die => hoverArea(toX(die.start), toX(die.end), top, bottom, 'Punch', formatInches(die.size), fromTo(die))).join('');
+function punchHoverAreas(toX, top, bottom, detail = fromTo) {
+  return drawn.dies.map(die => hoverArea(toX(die.start), toX(die.end), top, bottom, 'Punch', formatInches(die.size), detail(die))).join('');
 }
 
 // The areas for the full drawing. Gaps go on top and reach a little over the
@@ -432,13 +462,12 @@ function hoverAreas(toX, top, bottom) {
       isClearance ? 'Clearance gap' : 'Gap', gapSizeText(size), fromTo(item));
   });
 
-  // The yellow bands past the first and last punch are open on one side.
-  const firstStart = drawn.dies[0].start;
-  const lastEnd = drawn.dies[drawn.dies.length - 1].end;
-  for (const [left, right] of gapsAtFoldEnds()) {
-    if (right <= firstStart + 1e-6) areas += area(Math.min(toX(left), toX(right) - 8), toX(right), 'Clearance gap', 'Open', 'No punch on this side');
-    if (left >= lastEnd - 1e-6) areas += area(toX(left), Math.max(toX(right), toX(left) + 8), 'Clearance gap', 'Open', 'No punch on this side');
-  }
+  // Past the first and last punch, where the metal hangs over: open on one side.
+  const firstStart = toX(drawn.dies[0].start);
+  const lastEnd = toX(drawn.dies[drawn.dies.length - 1].end);
+  const reaches = (overhang, which) => `Metal reaches ${formatInches(overhang)} past the ${which} punch`;
+  areas += area(Math.min(toX(-drawn.overhangLeft), firstStart - 8), firstStart, 'Clearance gap', 'Open', reaches(drawn.overhangLeft, 'first'));
+  areas += area(lastEnd, Math.max(lastEnd + (firstStart - toX(-drawn.overhangRight)), lastEnd + 8), 'Clearance gap', 'Open', reaches(drawn.overhangRight, 'last'));
   return areas;
 }
 

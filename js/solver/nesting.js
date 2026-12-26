@@ -35,6 +35,18 @@
 // "sideClearance" further out, so an outside gap may be up to
 //   outerGap = maxGap + sideClearance
 // wide. A smaller fold can share it, and then has the same extra room.
+//
+// The ram only has to hold the dies: the outside gaps at the two ends of the
+// whole rail hang past the first and last die and use up none of it.
+
+// The least ram that these folds need side by side, each in its own setup,
+// from the first die to the last: their spans, less the furthest the metal
+// can reach past the dies at the two ends.
+function leastRamFor(folds, maxGap) {
+  const halves = folds.map(fold => (fold.thickness || 0) / 2).sort((a, b) => a - b);
+  const reach = 2 * maxGap - halves[0] - (halves.length > 1 ? halves[1] : halves[0]);
+  return folds.reduce((sum, fold) => sum + fold.length - (fold.thickness || 0), 0) - reach;
+}
 
 // Lists every way of nesting the folds that is not hopeless, with a quick
 // lower limit on its dies, best first. Going from longest to shortest, each
@@ -57,8 +69,10 @@ function listNestings(setup, tables) {
   const minGapUnits = Math.floor(endGap / unit + 1e-6);
   const maxGapUnits = Math.ceil(maxGap / unit - 1e-6);
   const outerGapUnits = Math.ceil(outerGap / unit - 1e-6);
+  // Spans on the ram may add up to this much: see leastRamFor().
+  const mostOnBed = bedLength + 2 * maxGap - Math.min(...setup.folds.map(fold => fold.thickness));
   const folds = setup.folds.map(({ span, keep }) => {
-    const insideHigh = Math.ceil((span - 2 * keep) / unit - 1e-6);
+    const insideHigh = Math.ceil(Math.min(bedLength, span - 2 * keep) / unit - 1e-6);
     const outsideLow = Math.floor((span + 2 * keep) / unit + 1e-6);
     return { span, insideHigh, outsideLow, insideLow: Math.max(0, outsideLow - 2 * outerGapUnits), outsideHigh: insideHigh + 2 * maxGapUnits };
   });
@@ -139,7 +153,7 @@ function listNestings(setup, tables) {
       childrenOutsideLow[parent] -= fold.outsideLow;
       childrenOutsideHigh[parent] -= fold.outsideHigh;
     }
-    if (lengthOnBed + fold.span <= bedLength + TOLERANCE) {
+    if (lengthOnBed + fold.span <= mostOnBed + TOLERANCE) {
       parentOf[f] = -1;
       levelOf[f] = 1;
       lengthOnBed += fold.span;
@@ -311,4 +325,4 @@ function fewestDiesForNesting(setup, tables, nesting) {
 }
 
 // Lets Node.js load this file for testing.
-if (typeof module !== 'undefined') module.exports = { listNestings, fewestDiesForNesting };
+if (typeof module !== 'undefined') module.exports = { leastRamFor, listNestings, fewestDiesForNesting };

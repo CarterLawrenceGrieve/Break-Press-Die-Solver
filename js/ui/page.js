@@ -1,7 +1,7 @@
 // =====================================================================
 // Page script part 2 of 2: reads the inputs, runs the solver
-// (js/solver/) and shows the results as a pull list, a setup sheet and a
-// fold table. The drawing itself is in drawing.js.
+// (js/solver/) and shows the results as a pull list and a job writeup. The
+// drawing itself is in drawing.js.
 // Data flow:  inputs -> calculateLayout() -> solveInGroups() -> showResults()
 //                                                        -> drawDieRail()
 // =====================================================================
@@ -13,12 +13,11 @@ const DIES_FORMAT = 'quantity-x-size'; // older saves wrote dies as size x quant
 // Sample values shown the first time the page opens.
 const EXAMPLE_INPUTS = {
   folds: '3.345\n10.000\n10.970 @ .06\n14.000\n14.094\n15.405\n29.438 @ .06\n29.625 @ .06\n37.693\n37.875',
-  dies: '2 x 35\n2 x 22\n2 x 12\n2 x 11\n2 x 10\n2 x 9\n2 x 8\n2 x 7\n2 x 6\n2 x 5\n3 x 4\n3 x 3\n3 x 2\n3 x 1 3/4\n3 x 1 1/2\n3 x 1 1/4\n5 x 1',
+  dies: '1 x 35\n1 x 22\n1 x 12\n1 x 11\n1 x 10\n1 x 9\n1 x 8\n1 x 7\n1 x 6\n1 x 5\n1 x 4\n1 x 3\n1 x 2\n1 x 1 3/4\n1 x 1 1/2\n1 x 1 1/4\n1 x 1',
   endGap: '1/4',
   maxGap: '3/8',
   bedLength: '144',
-  useGauge: true,
-  defaultThickness: '.1406',
+  defaultThickness: '.105',
   diesFormat: DIES_FORMAT,
 };
 const STORAGE_KEY = 'pb-die-planner-v2';
@@ -59,9 +58,10 @@ function loadInputs() {
   element('endGap').value = saved.endGap;
   element('maxGap').value = saved.maxGap;
   element('bedLength').value = saved.bedLength;
-  element('useGauge').checked = saved.useGauge === true;
-  element('defaultThickness').value = saved.defaultThickness ?? '';
-  updateGaugeFields();
+  element('anySize').checked = saved.anySize === true;
+  updateAnySizeFields();
+  // Older saves could have thickness switched off: that is now a thickness of 0.
+  element('defaultThickness').value = saved.useGauge === false ? '0' : saved.defaultThickness ?? '0';
   fitTextareas();
 
   try {
@@ -81,7 +81,7 @@ function saveInputs() {
       endGap: element('endGap').value,
       maxGap: element('maxGap').value,
       bedLength: element('bedLength').value,
-      useGauge: element('useGauge').checked,
+      anySize: element('anySize').checked,
       defaultThickness: element('defaultThickness').value,
     }));
   } catch (error) {}
@@ -102,20 +102,19 @@ function fitTextareas() {
   }
 }
 
-// Shows the thickness fields and help only while "Calculate with gauge?" is checked.
-function updateGaugeFields() {
-  const useGauge = element('useGauge').checked;
-  element('gaugeFields').hidden = !useGauge;
-  element('thicknessHelp').hidden = !useGauge;
-  element('metalLegend').hidden = !useGauge;
+// The punches in stock are not used while "Any punches, any size" is checked.
+function updateAnySizeFields() {
+  const anySize = element('anySize').checked;
+  element('dies').disabled = anySize;
+  element('anySizeHelp').hidden = !anySize;
 }
 
 function calculateLayout() {
   const foldList = parseFoldList(element('folds').value);
-  const useGauge = element('useGauge').checked;
   const thicknessText = element('defaultThickness').value.trim();
-  const defaultThickness = useGauge ? parseLength(thicknessText) : 0;
-  const dieStock = parseDieStock(element('dies').value);
+  const defaultThickness = parseLength(thicknessText);
+  const anySize = element('anySize').checked;
+  const dieStock = parseDieStock(anySize ? '' : element('dies').value);
   const endGap = parseLength(element('endGap').value);
   const maxGap = parseLength(element('maxGap').value);
   const bedLength = parseLength(element('bedLength').value);
@@ -123,22 +122,20 @@ function calculateLayout() {
   const problems = [];
   if (foldList.unreadable.length) problems.push('Could not read break length: ' + foldList.unreadable.join(', '));
   if (dieStock.unreadable.length) problems.push('Could not read punch entry: ' + dieStock.unreadable.join(', '));
-  if (!dieStock.stock.length && !dieStock.unreadable.length) problems.push('Enter at least one punch size.');
+  if (!anySize && !dieStock.stock.length && !dieStock.unreadable.length) problems.push('Enter at least one punch size.');
   if (!isFinite(endGap)) problems.push('Enter the clearance gap minimum.');
   if (!isFinite(maxGap)) problems.push('Enter the clearance gap maximum.');
   if (!isFinite(bedLength)) problems.push('Enter the total ram width.');
-  if (useGauge && !thicknessText) problems.push('Enter the default metal thickness (0 for none).');
-  else if (useGauge && !isFinite(defaultThickness)) problems.push('Could not read the default metal thickness.');
+  if (!thicknessText) problems.push('Enter the default metal thickness (0 for none).');
+  else if (!isFinite(defaultThickness)) problems.push('Could not read the default metal thickness.');
 
-  // Thickness typed after @ only counts with "Calculate with gauge?" checked.
-  element('thicknessIgnored').hidden = useGauge || !foldList.folds.some(fold => fold.thickness !== null);
   const breaks = foldList.folds.map(fold => ({
     length: fold.length,
-    thickness: useGauge ? (fold.thickness ?? defaultThickness) : 0,
+    thickness: fold.thickness ?? defaultThickness,
     group: fold.group,
   }));
 
-  const input = { folds: breaks, stock: dieStock.stock, endGap, maxGap, bedLength };
+  const input = { folds: breaks, stock: dieStock.stock, anySize, endGap, maxGap, bedLength };
   layout = bestLayout = problems.length ? { ok: false, errors: problems } : solveInGroups(input);
   simplerLayout = null;
   if (element('simplerDialog').open) element('simplerDialog').close();
@@ -172,11 +169,13 @@ function updateUnitButtons() {
 
 
 // ---------------------------------------------------------------------
-// The figures, pull list, setup sheet and fold table
+// The figures, pull list and job writeup
 // ---------------------------------------------------------------------
 
 const setupCountOf = shown => shown.folds.filter(fold => fold.parentIndex < 0).length;
 const railUsedBy = shown => shown.dies[shown.dies.length - 1].end - shown.dies[0].start;
+// Text with every sentence on a line of its own, as HTML.
+const sentenceLines = text => text.split(/(?<=[.:]) (?=[A-Z])/).map(line => `<p>${escapeHtml(line)}</p>`).join('');
 const countOf = (count, name) => `${count} ${name}${count === 1 ? '' : 's'}`;
 
 // The lines above the drawing: *** that could not be followed, and the
@@ -192,16 +191,16 @@ function showOffers() {
       time: 'no layout with separate setups was found in the time allowed',
       layout: 'no arrangement of these punches on this ram keeps them apart',
     }[separation.reason];
-    notice.textContent = `The breaks above and below *** could not be kept separate: ${why}. This layout plans them all together.`;
+    notice.innerHTML = sentenceLines(`The breaks above and below *** could not be kept separate: ${why}. This layout plans them all together.`);
   }
 
   element('simplerOffer').hidden = !simplerLayout;
   if (!simplerLayout) return;
   const describe = shown => `${countOf(setupCountOf(shown), 'setup')}, ${shown.totalDies} punches`;
   const usingSimpler = layout === simplerLayout;
-  element('simplerOfferText').textContent = usingSimpler
+  element('simplerOfferText').innerHTML = sentenceLines(usingSimpler
     ? `Showing the simpler layout. The one with the fewest punches has ${describe(bestLayout)}.`
-    : `This layout stacks ${levelsOf(bestLayout)} breaks inside each other. A simpler one has ${describe(simplerLayout)}.`;
+    : `This layout stacks ${levelsOf(bestLayout)} breaks inside each other. A simpler one has ${describe(simplerLayout)}.`);
   element('simplerOfferButton').textContent = usingSimpler ? 'Back to fewest punches' : 'View simpler layout';
 }
 
@@ -227,11 +226,17 @@ function drawSimplerLayout() {
 function showResults() {
   showOffers();
   const headlineFigures = element('headlineFigures');
-  const results = element('results');
+  const errorNotice = element('errorNotice');
 
+  // With no layout, the reasons take the place of the chart.
+  element('chartPanel').classList.toggle('noLayout', !layout.ok);
+  errorNotice.hidden = layout.ok;
+  element('pullPanel').hidden = !layout.ok;
+  element('jobWriteup').hidden = !layout.ok;
   if (!layout.ok) {
     headlineFigures.innerHTML = '';
-    results.innerHTML = `<div class="err"><strong>No arrangement found.</strong><br>${layout.errors.map(message => escapeHtml(showLengths(message))).join('<br>')}</div>`;
+    errorNotice.innerHTML = '<h3>No arrangement found</h3>' +
+      layout.errors.map(message => `<div>${sentenceLines(showLengths(message))}</div>`).join('');
     drawDieRail();
     return;
   }
@@ -244,84 +249,95 @@ function showResults() {
     `<div><b class="big">${escapeHtml(formatInches(railUsed))}</b><span>of ram used of ${escapeHtml(formatInches(layout.bedLength))}</span></div>` +
     `<div><b class="big">${setupCount}</b><span>${setupCount > 1 ? 'separate setups' : 'setup, all nested'}</span></div>`;
 
-  // A metal centerline's position, with a note under it when it is off the center of its gap.
-  const centerlineCell = (position, off) => `<td class="n">${escapeHtml(formatInches(position))}` +
-    (Math.abs(off) < 0.0005 ? '' : `<br><small>${escapeHtml(formatInches(Math.abs(off)))} ${off < 0 ? 'left' : 'right'}</small>`) + '</td>';
-
-  // Which breaks end at each position, to label the gaps.
-  const foldLengthsEndingAt = {};
-  layout.folds.forEach(fold => {
-    for (const endPoint of [fold.start, fold.end]) {
-      const key = endPoint.toFixed(4);
-      (foldLengthsEndingAt[key] = foldLengthsEndingAt[key] || []).push(breakLabel(fold.length, fold.thickness));
-    }
-  });
-  // The break ends in a gap, grouped by position: ends at the same spot share it.
-  const foldEndsBetween = (start, end) => {
-    const groups = [];
-    for (const key in foldLengthsEndingAt) {
-      const position = Number(key);
-      if (position >= start - 1e-6 && position <= end + 1e-6) groups.push({ position, labels: [...new Set(foldLengthsEndingAt[key])] });
-    }
-    return groups.sort((a, b) => a.position - b.position).map(group => group.labels);
-  };
+  element('metalLegend').hidden = !layout.folds.some(fold => fold.thickness > 0);
 
   // Pull list: how many of each size, and how many are in stock.
   const sizesUsed = Object.keys(layout.countBySize).map(Number).sort((a, b) => b - a);
-  const pullCards = sizesUsed.map(size => {
+  element('pullCards').innerHTML = sizesUsed.map(size => {
     const stockEntry = layout.stock.find(entry => Math.abs(entry.size - size) < 1e-9);
     const stockLine = stockEntry && isFinite(stockEntry.quantity) ? `<br><span>of ${stockEntry.quantity} in stock</span>` : '';
     return `<div><b class="big">${layout.countBySize[size]}</b> <span>× ${escapeHtml(formatInches(size))}</span>${stockLine}</div>`;
   }).join('');
 
-  // Setup sheet: each die with its position, and the gap after it.
-  let sheetRows = '';
-  let dieNumber = 0;
-  layout.sequence.forEach(item => {
-    if (item.type === 'die') {
-      dieNumber++;
-      sheetRows += `<tr><td class="n">${dieNumber}</td><td><span class="chip">${escapeHtml(formatInches(item.size))}</span></td>` +
-        `<td class="n">${escapeHtml(formatInches(item.start))}</td><td class="n">${escapeHtml(formatInches(item.end))}</td></tr>`;
-    } else {
-      const gapWidth = item.end - item.start;
-      const endingHere = foldEndsBetween(item.start, item.end);
-      const gapText = gapWidth < 1e-6 ? 'butted, no gap' : 'gap ' + escapeHtml(formatInches(gapWidth));
-      const foldText = endingHere.map(labels => ' · ' + escapeHtml(labels.length > 1
-        ? 'shared by the ' + labels.join(', ') + ' break ends'
-        : labels[0] + ' break end')).join('');
-      sheetRows += `<tr class="gap"><td></td><td colspan="3">${gapText}${foldText}</td></tr>`;
-    }
+  showJobWriteup(describeJob(layout));
+  drawDieRail();
+}
+
+// The job as the writeup lists it: { setups, breaks }.
+//   setups  one for each setup, left to right, each a list of its punches and
+//           gaps in order. A gap between two setups is listed in both.
+//   breaks  longest first, each with the gaps its two ends sit in
+// Punches and gaps are numbered from the left end of the rail. The gaps past
+// the first and last punch are open: they have no punch on their far side.
+function describeJob(shown) {
+  const inner = shown.sequence.filter((item, i) => item.type === 'die'
+    || (i > 0 && i < shown.sequence.length - 1 && item.end - item.start >= SMALLEST_GAP));
+  const items = [
+    { type: 'gap', start: -Infinity, end: inner[0].start },
+    ...inner,
+    { type: 'gap', start: inner[inner.length - 1].end, end: Infinity },
+  ].map(item => ({ ...item, breaks: [] }));
+  let dieCount = 0;
+  let gapCount = 0;
+  items.forEach(item => { item.number = item.type === 'die' ? ++dieCount : ++gapCount; });
+  const gapAt = position => items.find(item => item.type === 'gap' && position >= item.start - 1e-6 && position <= item.end + 1e-6);
+
+  const longestFirst = shown.folds.slice().sort((a, b) => b.length - a.length);
+  const outermost = shown.folds.filter(fold => fold.parentIndex < 0).sort((a, b) => a.start - b.start);
+  const breaks = longestFirst.map(fold => {
+    // The thickness is only needed to tell breaks of the same length apart.
+    const sameLength = shown.folds.some(other => other !== fold && other.length === fold.length && other.thickness !== fold.thickness);
+    const name = breakLabel(fold.length, sameLength ? fold.thickness : 0) + (fold.count > 1 ? ' ×' + fold.count : '');
+    const gaps = [gapAt(fold.start), gapAt(fold.end)];
+    gaps.forEach(gap => gap.breaks.push(name));
+    let outer = fold;
+    while (outer.parentIndex >= 0) outer = shown.folds.find(other => other.index === outer.parentIndex);
+    const setup = 1 + outermost.indexOf(outer);
+    return { name, thickness: fold.thickness, setup, gaps };
   });
 
-  // Fold table, longest first.
-  const foldsLongestFirst = layout.folds.slice().sort((a, b) => b.length - a.length);
-  const foldRows = foldsLongestFirst.map(fold =>
-    `<tr><td><b>${escapeHtml(breakLabel(fold.length, fold.thickness))}</b></td><td class="n">${fold.count}</td>` +
-    `<td class="n">${escapeHtml(formatInches(fold.span))}</td>` +
-    centerlineCell(fold.start, fold.startOffCentre) + centerlineCell(fold.end, fold.endOffCentre) +
-    `<td>${fold.parentLength ? escapeHtml(breakLabel(fold.parentLength, fold.parentThickness)) : 'ram'}</td></tr>`).join('');
+  outermost.slice(1).forEach(outer => { gapAt(outer.start).betweenSetups = true; });
+  const setups = outermost.map(outer => items.slice(items.indexOf(gapAt(outer.start)), items.indexOf(gapAt(outer.end)) + 1));
+  return { setups, breaks };
+}
 
-  results.innerHTML = `<section class="panel"><h2>Punches to pull</h2><div class="pull">${pullCards}</div>
-  <div class="cols"><div><div class="drawhead"><h2 style="margin:0">Setup sheet, left to right</h2><button type="button" id="copySheet">Copy sheet</button></div>
-  <div class="scroll"><table><thead><tr><th class="n">#</th><th>Punch</th><th class="n">From</th><th class="n">To</th></tr></thead><tbody>${sheetRows}</tbody></table></div><p class="note" id="copyStatus"></p></div>
-  <div><h2>Where each break goes</h2><div class="scroll"><table><thead><tr><th>Break</th><th class="n">Qty</th><th class="n">Between centers</th><th class="n">Left centerline</th><th class="n">Right centerline</th><th>Inside</th></tr></thead><tbody>${foldRows}</tbody></table></div>
-  <p class="note">Left and right centerlines are where the middle of the metal sits at each end of the break, half the metal thickness in from the outside. They are the break length minus its thickness apart (Between centers). A small "left" or "right" under a position is how far it sits off the center of its clearance gap (not shown at the outside ends of a setup, where there is no punch beyond). The metal always keeps at least ${escapeHtml(formatInches(layout.sideClearance, 4))} from the punch on each side.</p></div></div></section>`;
+const positionText = position => (isFinite(position) ? formatInches(position) : 'open');
+const sizeText = item => (isFinite(item.end - item.start) ? formatInches(item.end - item.start) : 'open');
 
-  // "Copy sheet" puts a plain-text version on the clipboard.
-  element('copySheet').onclick = () => {
-    const lines = ['Punch setup (' + layout.totalDies + ' punches), positions from left end of ram'];
-    let number = 0;
-    layout.sequence.forEach(item => lines.push(item.type === 'die'
-      ? `${++number}. ${formatInches(item.size)} punch  ${formatInches(item.start)} to ${formatInches(item.end)}`
-      : `   gap ${formatInches(item.end - item.start)}`));
-    lines.push('', 'Breaks (metal centerline at each end):');
-    foldsLongestFirst.forEach(fold => lines.push(`${breakLabel(fold.length, fold.thickness)}${fold.count > 1 ? ' x' + fold.count : ''}: ${formatInches(fold.start)} to ${formatInches(fold.end)} (${formatInches(fold.span)} between centers)`));
-    navigator.clipboard.writeText(lines.join('\n')).then(
-      () => { element('copyStatus').textContent = 'Copied.'; },
-      () => { element('copyStatus').textContent = 'Copy was blocked by the browser.'; });
+function showJobWriteup({ setups, breaks }) {
+  const rowFor = item => {
+    const isDie = item.type === 'die';
+    const size = escapeHtml(isDie ? formatInches(item.size) : sizeText(item));
+    return `<tr${isDie ? '' : ' class="gap"'}><td>${isDie ? 'Punch' : 'Gap'} ${item.number}${item.betweenSetups ? '<small>between setups</small>' : ''}</td><td>${isDie ? `<span class="chip">${size}</span>` : size}</td>` +
+      `<td class="n">${escapeHtml(positionText(item.start))}</td><td class="n">${escapeHtml(positionText(item.end))}</td>` +
+      `<td class="breaks">${escapeHtml(item.breaks.join(', '))}</td></tr>`;
   };
+  const setupTables = setups.map((items, i) => `<div class="jobSetup"><h2>Setup${setups.length > 1 ? ' ' + (i + 1) : ''}</h2>
+    <div class="scroll"><table><thead><tr><th></th><th>Size</th><th class="n">Starts</th><th class="n">Stops</th><th>Breaks supported</th></tr></thead>
+    <tbody>${items.map(rowFor).join('')}</tbody></table></div></div>`).join('');
 
-  drawDieRail();
+  const gapCell = gap => `<td>Gap ${gap.number}<small>${escapeHtml(positionText(gap.start))} to ${escapeHtml(positionText(gap.end))}</small></td>`;
+  const breakRows = breaks.map(({ name, setup, gaps }) =>
+    `<tr><td><b>${escapeHtml(name)}</b></td>${setups.length > 1 ? `<td>${setup}</td>` : ''}${gaps.map(gapCell).join('')}</tr>`).join('');
+
+  element('results').innerHTML = `<div class="cols"><div>${setupTables}</div>
+  <div><h2>Where each break goes</h2><div class="scroll"><table><thead><tr><th>Break</th>${setups.length > 1 ? '<th>Setup</th>' : ''}<th>Left end</th><th>Right end</th></tr></thead><tbody>${breakRows}</tbody></table></div></div></div>`;
+  element('copyStatus').textContent = '';
+}
+
+// The job writeup as plain text, for the clipboard.
+function jobWriteupText({ setups, breaks }) {
+  const lines = [];
+  setups.forEach((items, i) => {
+    lines.push(setups.length > 1 ? `Setup ${i + 1}` : 'Setup');
+    items.forEach(item => lines.push(item.type === 'die'
+      ? `Punch ${item.number}: ${formatInches(item.size)}, ${formatInches(item.start)} to ${formatInches(item.end)}`
+      : `  Gap ${item.number}: ${sizeText(item)}` + (item.breaks.length ? `, breaks ${item.breaks.join(', ')}` : '')));
+    lines.push('');
+  });
+  lines.push('Where each break goes');
+  breaks.forEach(({ name, gaps }) => lines.push(`${name}: gap ${gaps[0].number} and gap ${gaps[1].number}`));
+  return lines.join('\n');
 }
 
 
@@ -331,8 +347,9 @@ function showResults() {
 
 ['folds', 'dies', 'endGap', 'maxGap', 'bedLength', 'defaultThickness'].forEach(id => element(id).addEventListener('input', recalculateSoon));
 ['folds', 'dies'].forEach(id => element(id).addEventListener('input', fitTextareas));
-element('useGauge').addEventListener('change', () => {
-  updateGaugeFields();
+
+element('anySize').addEventListener('change', () => {
+  updateAnySizeFields();
   calculateLayout();
 });
 
@@ -347,6 +364,12 @@ element('clearInputs').onclick = () => {
   fitTextareas();
   calculateLayout();
   element('folds').focus();
+};
+
+element('copySheet').onclick = () => {
+  navigator.clipboard.writeText(jobWriteupText(describeJob(layout))).then(
+    () => { element('copyStatus').textContent = 'Copied.'; },
+    () => { element('copyStatus').textContent = 'Copy was blocked by the browser.'; });
 };
 
 function setZoom(mode) {
