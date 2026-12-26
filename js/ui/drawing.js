@@ -1,7 +1,7 @@
 // =====================================================================
-// Page script part 1 of 2: the drawing, a front view of the die rail.
+// Page script part 1 of 3: the drawing, a front view of the die rail.
 // Uses the page state (layout, zoomMode, punchesOnly) and helpers (element,
-// escapeHtml, breakLabel) from page.js, which index.html loads right after this file.
+// escapeHtml, breakLabel) from page.js, which index.html loads after this file.
 // =====================================================================
 
 let drawn = null;                   // the layout being drawn, set by drawDieRail()

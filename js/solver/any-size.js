@@ -174,7 +174,8 @@ function bestAnySizeNesting({ folds, foldCount, maxGap, outerGap, bedLength, max
 // nothing better to look for.
 function anySizeNestings(setup) {
   const limit = bestAnySizeNesting(setup, false);
-  const wide = bestAnySizeNesting(setup, true);
+  // With no answer from the first, the second has none either, or would run out of time too.
+  const wide = limit.length ? bestAnySizeNesting(setup, true) : [];
   return {
     list: [...limit, ...wide].sort((a, b) => a.lowest - b.lowest || a.setups - b.setups),
     proven: limit.length > 0 && wide.length > 0 && limit[0].lowest === wide[0].lowest,

@@ -28,6 +28,10 @@ function solveLinearProgram(variableCount, cost, rules) {
     basis.push(basic);
   });
 
+  // Most of a row is zeros, and subtracting those changes nothing. So each round
+  // lists the pivot row's columns that are not 0, and only works on those. It
+  // also leaves out the columns from columnLimit on, which are not used again.
+  const filled = new Int32Array(width);
   function minimise(costs, columnLimit) {
     const reduced = new Float64Array(width);
     for (let c = 0; c < width; c++) reduced[c] = c < costs.length ? costs[c] : 0;
@@ -53,15 +57,20 @@ function solveLinearProgram(variableCount, cost, rules) {
       if (pivot < 0) return false;
       const pivotRow = rows[pivot];
       const factor = pivotRow[column];
-      for (let c = 0; c < width; c++) pivotRow[c] /= factor;
+      let filledCount = 0;
+      for (let c = 0; c < width; c++) {
+        if (pivotRow[c] === 0 || (c >= columnLimit && c !== last)) continue;
+        pivotRow[c] /= factor;
+        filled[filledCount++] = c;
+      }
       for (let r = 0; r < rowCount; r++) {
         const amount = rows[r][column];
         if (r === pivot || Math.abs(amount) < 1e-13) continue;
         const row = rows[r];
-        for (let c = 0; c < width; c++) row[c] -= amount * pivotRow[c];
+        for (let i = 0; i < filledCount; i++) row[filled[i]] -= amount * pivotRow[filled[i]];
       }
       const amount = reduced[column];
-      for (let c = 0; c < width; c++) reduced[c] -= amount * pivotRow[c];
+      for (let i = 0; i < filledCount; i++) reduced[filled[i]] -= amount * pivotRow[filled[i]];
       basis[pivot] = column;
     }
     return false;

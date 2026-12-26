@@ -28,6 +28,8 @@ function createStockSearch(setup, tables, outOfTime) {
   const EPSILON = 1e-9;
   const MOST_SETS = 400;
   const smallestDie = dieSizes[dieSizes.length - 1];
+  // No plan can use more dies than there are, so the search never goes past that.
+  const diesInStock = anySize ? Infinity : quantityAvailable.reduce((sum, quantity) => sum + quantity, 0);
 
   // Every set of dies (up to MOST_SETS, fewest dies first) that can fill
   // some length from low to high in the given number of groups.
@@ -90,7 +92,7 @@ function createStockSearch(setup, tables, outOfTime) {
     // its outside, its inside plus one end gap, or its inside.
     const ranges = new Array(foldCount);
     let steps = 0;
-    let limit = mostDies;
+    let limit = Math.min(mostDies, diesInStock);
 
     const widestShared = f => (wideShared && nesting.parentOf[f] >= 0 ? maxGap : outerGap);
 
@@ -130,7 +132,8 @@ function createStockSearch(setup, tables, outOfTime) {
       if (++steps > 30000 || outOfTime() || diesSoFar + stillNeeded[f + 1] > limit) return;
       if (f < 0) {
         const sizesOf = picked.map(set => (set ? set.counts.flatMap((count, i) => new Array(count).fill(dieSizes[i])) : []));
-        limit = onPlan({ dieCount: diesSoFar, groupsOf: picked.map(set => (set ? set.groups : 0)), sharesOf: sharesOf.slice(), sizesOf });
+        const next = onPlan({ dieCount: diesSoFar, groupsOf: picked.map(set => (set ? set.groups : 0)), sharesOf: sharesOf.slice(), sizesOf });
+        limit = Math.min(next, diesInStock);
         return;
       }
       const fold = folds[f];

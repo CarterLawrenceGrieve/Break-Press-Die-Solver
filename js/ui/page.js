@@ -1,9 +1,9 @@
 // =====================================================================
-// Page script part 2 of 2: reads the inputs, runs the solver
+// Page script part 3 of 3: reads the inputs, runs the solver
 // (js/solver/) and shows the results as a pull list and a job writeup. The
 // drawing itself is in drawing.js.
-// Data flow:  inputs -> calculateLayout() -> solveInGroups() -> showResults()
-//                                                        -> drawDieRail()
+// Data flow:  inputs -> calculateLayout() -> solveInBackground() -> showResults()
+//                                            (background.js)     -> drawDieRail()
 // =====================================================================
 
 const element = id => document.getElementById(id);
@@ -25,10 +25,10 @@ const STORAGE_KEY = 'pb-die-planner-v2';
 let layout = null;          // the layout on the page: bestLayout, or simplerLayout when chosen
 let bestLayout = null;      // the latest result from solveInGroups()
 let simplerLayout = null;   // a layout with less nesting, when there is one worth offering
-let simplerTimer = null;
 let zoomMode = 'setup';     // 'setup' fits the folds, 'bed' shows the whole bed
 let punchesOnly = false;    // true hides everything on the drawing but the punches
 let recalculateTimer = null;
+const TYPING_PAUSE = 600;    // ms without typing before recalculating
 
 // A break as text: its length, and its thickness when it has one.
 const breakLabel = (length, thickness) => formatInches(length) + (thickness ? ' @ ' + formatInches(thickness) : '');
@@ -136,27 +136,43 @@ function calculateLayout() {
   }));
 
   const input = { folds: breaks, stock: dieStock.stock, anySize, endGap, maxGap, bedLength };
-  layout = bestLayout = problems.length ? { ok: false, errors: problems } : solveInGroups(input);
-  simplerLayout = null;
-  if (element('simplerDialog').open) element('simplerDialog').close();
+  clearTimeout(recalculateTimer);
   saveInputs();
-  showResults();
-
-  // The simpler layout can take a moment to find, so show the best one first.
-  clearTimeout(simplerTimer);
-  if (layout.ok) {
-    simplerTimer = setTimeout(() => {
-      simplerLayout = findSimplerLayout(input, bestLayout);
-      showOffers();
-    }, 400);
+  const showLayout = solved => {
+    layout = bestLayout = solved;
+    simplerLayout = null;
+    if (element('simplerDialog').open) element('simplerDialog').close();
+    showCalculating(false);
+    showResults();
+  };
+  if (problems.length) {
+    stopSolving();
+    showLayout({ ok: false, errors: problems });
+    return;
   }
+  // The last layout stays on the page until the new one is ready. The simpler
+  // layout can take longer to find, so it comes after the best one.
+  showCalculating(true);
+  solveInBackground(input, showLayout, simpler => {
+    simplerLayout = simpler;
+    showOffers();
+  });
 }
 
-// While typing, wait for a 250 ms pause before recalculating.
+// While the layout on the page is older than the inputs, a note says so, and
+// it cannot be copied or swapped for the simpler one.
+function showCalculating(isCalculating) {
+  element('calculating').hidden = !isCalculating;
+  element('copySheet').disabled = isCalculating;
+  element('simplerOfferButton').disabled = isCalculating;
+}
+
+// While typing, drop the solve for the old inputs and wait for a pause.
 function recalculateSoon() {
   clearTimeout(recalculateTimer);
-  clearTimeout(simplerTimer);
-  recalculateTimer = setTimeout(calculateLayout, 250);
+  stopSolving();
+  showCalculating(true);
+  recalculateTimer = setTimeout(calculateLayout, TYPING_PAUSE);
 }
 
 function updateUnitButtons() {

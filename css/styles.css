@@ -56,6 +56,10 @@ button[aria-pressed=true]{background:var(--ink);color:var(--panel);border-color:
 .seg{display:flex;gap:0}
 .seg button{border-radius:0}.seg button:first-child{border-radius:4px 0 0 4px}.seg button:last-child{border-radius:0 4px 4px 0;margin-left:-1px}
 .scroll{overflow-x:auto}
+/* Shown only when a solve takes long enough to notice. */
+.calculating{margin-left:8px;color:var(--mute);font:500 15px Barlow,sans-serif;letter-spacing:0;animation:appear 0s .3s both}
+@keyframes appear{from{opacity:0}to{opacity:1}}
+button:disabled{opacity:.45;cursor:default}
 #drawing{display:block}
 #drawing text{font:600 13px Barlow,sans-serif;fill:var(--ink)}
 #drawing .lbl{paint-order:stroke;stroke:var(--panel);stroke-width:4px}

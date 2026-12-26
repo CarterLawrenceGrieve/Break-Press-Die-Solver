@@ -7,6 +7,7 @@
   css/styles.css     layout, colours and type
   js/solver/*.js     reads lengths and finds the punch layout (no page code)
   js/ui/drawing.js   draws the front view of the ram rail
+  js/ui/background.js  runs the solver without freezing the page
   js/ui/page.js      reads the form, calls the solver, shows the results
   The scripts are plain files loaded in order at the bottom of this page, so
   it works opened straight from disk with no server or build step.
@@ -62,7 +63,7 @@
       <div class="out">
         <section class="panel" id="chartPanel">
           <div class="drawhead">
-            <h2 style="margin:0">Ram Rail</h2>
+            <h2 style="margin:0">Ram Rail <span class="calculating" id="calculating" role="status" hidden>Calculating…</span></h2>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button type="button" id="punchesOnly" aria-pressed="false">Punches only</button>
               <div class="seg"><button type="button" id="zoomSetup" aria-pressed="true">Setup</button><button type="button" id="zoomBed" aria-pressed="false">Total Ram</button></div>
@@ -124,6 +125,7 @@
 <script src="js/solver/solve.js"></script>
 <script src="js/solver/setups.js"></script>
 <script src="js/ui/drawing.js"></script>
+<script src="js/ui/background.js"></script>
 <script src="js/ui/page.js"></script>
 </body>
 </html>
