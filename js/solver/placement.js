@@ -17,6 +17,7 @@ if (typeof module !== 'undefined') {
 // every end is, so as few ends as possible are moved), then with the end
 // gaps as narrow as possible. Each setup is turned so that the gap used by the
 // most breaks is on its left.
+// With setup.singleNest every fold shares the gap at the left end instead.
 // Returns null when the plan does not work, otherwise
 //   { placedDies, placedFolds, parentOfFold, offCentre }.
 //
@@ -24,7 +25,7 @@ if (typeof module !== 'undefined') {
 // too (sizesOf is not used). It is rounded when setup.roundSizes is true.
 // offCentre then also counts how much dies are shorter than the preferred size.
 function placeDiesAndFolds(setup, plan) {
-  const { folds, endGap, maxGap, outerGap, bedLength, anySize } = setup;
+  const { folds, endGap, maxGap, outerGap, bedLength, anySize, singleNest } = setup;
   const { parentOf, groupsOf, sharesOf, sizesOf } = plan;
   const childrenOf = folds.map(() => []);
   parentOf.forEach((parent, f) => { if (parent >= 0) childrenOf[parent].push(f); });
@@ -202,8 +203,8 @@ function placeDiesAndFolds(setup, plan) {
   // Tries the possible arrangements (up to 16), and keeps the best centred, or
   // with a "reach" that has no "least", the one that reaches furthest.
   function bestRow(root, reach) {
-    let arrangements = [{}];
-    (function addChoices(f) {
+    let arrangements = [singleNest ? childrenOf.map(children => children.length) : {}];
+    if (!singleNest) (function addChoices(f) {
       const choices = childrenOf[f].filter(child => sharesOf[child] === 1).length;
       if (choices) {
         arrangements = arrangements.flatMap(chosen =>
@@ -365,7 +366,7 @@ function placeDiesAndFolds(setup, plan) {
   let packed = packRows(plainRows);
   if (!fits(packed)) packed = packTightly(packed);
   if (!packed) return null;
-  packed = busiestOnLeft(packed);
+  if (!singleNest) packed = busiestOnLeft(packed);
 
   // Separate setups are spaced up to 2" apart, and the first die starts at 0".
   const { rows, closest, rail } = packed;

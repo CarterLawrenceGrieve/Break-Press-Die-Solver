@@ -4,7 +4,7 @@
    COLOUR white sheet and stone ground, graphite ink, steel dies, signal orange for folds, safety yellow for end gaps
    TYPE Barlow Condensed for titles and figures + Barlow for text
    LAYOUT laptop: inputs column left, drawing and sheet right; phone: title, drawing, sheet, inputs */
-:root{color-scheme:light dark;--bg:light-dark(#e9e7e2,#141618);--panel:light-dark(#ffffff,#1d2023);--ink:light-dark(#16191c,#eceae6);--mute:light-dark(#5b6168,#a3a9b0);--line:light-dark(#d3d0c9,#33383d);--steel:light-dark(#8d969e,#7d868e);--steel2:light-dark(#b9c0c6,#a7afb6);--steeld:light-dark(#5e666d,#4c535a);--fold:light-dark(#d9480f,#ff7a3d);--gap:light-dark(#ffd400,#e0b800);--metal:light-dark(#8b5a2b,#a8703f);--rail:light-dark(#2a2f34,#0b0c0d)}
+:root{color-scheme:light dark;--bg:light-dark(#e9e7e2,#141618);--panel:light-dark(#ffffff,#1d2023);--ink:light-dark(#16191c,#eceae6);--mute:light-dark(#5b6168,#a3a9b0);--line:light-dark(#d3d0c9,#33383d);--steel:light-dark(#8d969e,#7d868e);--steel2:light-dark(#b9c0c6,#a7afb6);--steeld:light-dark(#5e666d,#4c535a);--fold:light-dark(#d9480f,#ff7a3d);--gap:light-dark(#ffd400,#e0b800);--rail:light-dark(#2a2f34,#0b0c0d)}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
@@ -65,6 +65,8 @@ button:disabled{opacity:.45;cursor:default}
 #drawing .lbl{paint-order:stroke;stroke:var(--panel);stroke-width:4px}
 #drawing .hover{fill:transparent}
 #drawing .hover:hover{stroke:var(--ink);stroke-width:1.5}
+/* Filled and shown only for printing: see print.css. */
+#printSheet{display:none}
 #sizePopup{position:fixed;z-index:10;pointer-events:none;display:grid;gap:2px;padding:8px 12px;border-radius:4px;background:var(--ink);color:var(--panel);font-size:13px;line-height:1.2;white-space:nowrap}
 #sizePopup .big{font-size:26px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mute);margin-top:8px}

@@ -26,7 +26,7 @@ let layout = null;          // the layout on the page: bestLayout, or simplerLay
 let bestLayout = null;      // the latest result from solveInGroups()
 let simplerLayout = null;   // a layout with less nesting, when there is one worth offering
 let zoomMode = 'setup';     // 'setup' fits the folds, 'bed' shows the whole bed
-let punchesOnly = false;    // true hides everything on the drawing but the punches
+let punchesOnly = false;    // true draws the punch layout: punches, gaps and distances, no breaks
 let recalculateTimer = null;
 const TYPING_PAUSE = 600;    // ms without typing before recalculating
 
@@ -59,7 +59,9 @@ function loadInputs() {
   element('maxGap').value = saved.maxGap;
   element('bedLength').value = saved.bedLength;
   element('anySize').checked = saved.anySize === true;
+  element('singleNest').checked = saved.singleNest === true;
   updateAnySizeFields();
+  updateSingleNestHelp();
   // Older saves could have thickness switched off: that is now a thickness of 0.
   element('defaultThickness').value = saved.useGauge === false ? '0' : saved.defaultThickness ?? '0';
   fitTextareas();
@@ -82,6 +84,7 @@ function saveInputs() {
       maxGap: element('maxGap').value,
       bedLength: element('bedLength').value,
       anySize: element('anySize').checked,
+      singleNest: element('singleNest').checked,
       defaultThickness: element('defaultThickness').value,
     }));
   } catch (error) {}
@@ -109,6 +112,10 @@ function updateAnySizeFields() {
   element('anySizeHelp').hidden = !anySize;
 }
 
+function updateSingleNestHelp() {
+  element('singleNestHelp').hidden = !element('singleNest').checked;
+}
+
 function calculateLayout() {
   const foldList = parseFoldList(element('folds').value);
   const thicknessText = element('defaultThickness').value.trim();
@@ -120,7 +127,10 @@ function calculateLayout() {
   const bedLength = parseLength(element('bedLength').value);
 
   const problems = [];
-  if (foldList.unreadable.length) problems.push('Could not read break length: ' + foldList.unreadable.join(', '));
+  const withQuantity = foldList.unreadable.filter(item => /[x×]/i.test(item));
+  const otherUnreadable = foldList.unreadable.filter(item => !withQuantity.includes(item));
+  if (withQuantity.length) problems.push('Closing Bend Lengths does not take "x" quantities: ' + withQuantity.join(', ') + '. Enter just the length.');
+  if (otherUnreadable.length) problems.push('Could not read break length: ' + otherUnreadable.join(', '));
   if (dieStock.unreadable.length) problems.push('Could not read punch entry: ' + dieStock.unreadable.join(', '));
   if (!anySize && !dieStock.stock.length && !dieStock.unreadable.length) problems.push('Enter at least one punch size.');
   if (!isFinite(endGap)) problems.push('Enter the clearance gap minimum.');
@@ -135,7 +145,7 @@ function calculateLayout() {
     group: fold.group,
   }));
 
-  const input = { folds: breaks, stock: dieStock.stock, anySize, endGap, maxGap, bedLength };
+  const input = { folds: breaks, stock: dieStock.stock, anySize, singleNest: element('singleNest').checked, endGap, maxGap, bedLength };
   clearTimeout(recalculateTimer);
   saveInputs();
   const showLayout = solved => {
@@ -144,6 +154,7 @@ function calculateLayout() {
     if (element('simplerDialog').open) element('simplerDialog').close();
     showCalculating(false);
     showResults();
+    document.dispatchEvent(new Event('layoutshown'));   // print.js may be waiting for it
   };
   if (problems.length) {
     stopSolving();
@@ -194,8 +205,8 @@ const railUsedBy = shown => shown.dies[shown.dies.length - 1].end - shown.dies[0
 const sentenceLines = text => text.split(/(?<=[.:]) (?=[A-Z])/).map(line => `<p>${escapeHtml(line)}</p>`).join('');
 const countOf = (count, name) => `${count} ${name}${count === 1 ? '' : 's'}`;
 
-// The lines above the drawing: *** that could not be followed, and the
-// simpler layout (or, once that is in use, the way back).
+// The lines above the drawing: *** that could not be followed, a search that
+// ran out of time, and the simpler layout (or, once that is in use, the way back).
 function showOffers() {
   const separation = layout.ok && layout.separation;
   const notice = element('separationNotice');
@@ -209,6 +220,8 @@ function showOffers() {
     }[separation.reason];
     notice.innerHTML = sentenceLines(`The breaks above and below *** could not be kept separate: ${why}. This layout plans them all together.`);
   }
+
+  element('timeNotice').hidden = !(layout.ok && layout === bestLayout && layout.timedOut);
 
   element('simplerOffer').hidden = !simplerLayout;
   if (!simplerLayout) return;
@@ -264,8 +277,6 @@ function showResults() {
     `<div><b class="big">${layout.totalDies}</b><span>punches</span></div>` +
     `<div><b class="big">${escapeHtml(formatInches(railUsed))}</b><span>of ram used of ${escapeHtml(formatInches(layout.bedLength))}</span></div>` +
     `<div><b class="big">${setupCount}</b><span>${setupCount > 1 ? 'separate setups' : 'setup, all nested'}</span></div>`;
-
-  element('metalLegend').hidden = !layout.folds.some(fold => fold.thickness > 0);
 
   // Pull list: how many of each size, and how many are in stock.
   const sizesUsed = Object.keys(layout.countBySize).map(Number).sort((a, b) => b - a);
@@ -369,6 +380,11 @@ element('anySize').addEventListener('change', () => {
   calculateLayout();
 });
 
+element('singleNest').addEventListener('change', () => {
+  updateSingleNestHelp();
+  calculateLayout();
+});
+
 element('loadExample').onclick = () => {
   try { localStorage.removeItem(STORAGE_KEY); } catch (error) {}
   loadInputs();
@@ -376,7 +392,6 @@ element('loadExample').onclick = () => {
 };
 element('clearInputs').onclick = () => {
   element('folds').value = '';
-  element('dies').value = '';
   fitTextareas();
   calculateLayout();
   element('folds').focus();
@@ -397,7 +412,7 @@ function setZoom(mode) {
 element('zoomSetup').onclick = () => setZoom('setup');
 element('zoomBed').onclick = () => setZoom('bed');
 
-// "Punches only" button: pressed or not, and the matching legend.
+// "Punch layout" button: pressed or not, and the matching legend.
 function updatePunchesOnlyButton() {
   element('punchesOnly').setAttribute('aria-pressed', punchesOnly);
   element('fullLegend').hidden = punchesOnly;

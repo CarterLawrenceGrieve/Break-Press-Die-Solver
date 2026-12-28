@@ -18,6 +18,7 @@ function workerText() {
     formatInches, markLength,                                             // format.js
     buildDieTables,                                                       // die-tables.js
     anySizeTables, roundSizesNear, bestAnySizeNesting, anySizeNestings,   // any-size.js
+    findSingleNest, explainSingleNest,                                    // single-nest.js
     leastRamFor, listNestings, fewestDiesForNesting,                      // nesting.js
     createStockSearch,                                                    // stock.js
     solveLinearProgram,                                                   // linear-program.js
@@ -30,8 +31,9 @@ function workerText() {
   const constants = {
     showFractions: false,                                                 // format.js
     SMALLEST_ANY_SIZE, PREFERRED_ANY_SIZE, SET_SEARCH_TIME, WAYS_KEPT,    // any-size.js
+    SINGLE_NEST_PLANS,                                                    // single-nest.js
     LISTING_TIME,                                                         // nesting.js
-    SIDE_CLEARANCE,                                                       // solve.js
+    SIDE_CLEARANCE, SEARCH_TIME, CHAIN_TIME,                              // solve.js
     HEAVILY_NESTED,                                                       // setups.js
   };
   return Object.entries(constants).map(([name, value]) => `const ${name} = ${JSON.stringify(value)};`).join('\n')

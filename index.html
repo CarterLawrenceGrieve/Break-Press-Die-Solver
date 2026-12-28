@@ -9,6 +9,7 @@
   js/ui/drawing.js   draws the front view of the ram rail
   js/ui/background.js  runs the solver without freezing the page
   js/ui/page.js      reads the form, calls the solver, shows the results
+  js/ui/print.js     fills the printed page, laid out by css/print.css
   The scripts are plain files loaded in order at the bottom of this page, so
   it works opened straight from disk with no server or build step.
 -->
@@ -19,6 +20,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/styles.css">
+<link rel="stylesheet" href="css/print.css" media="print" id="printStyles">
 </head>
 <body>
 <header>
@@ -38,6 +40,7 @@
       <div class="tools">
         <button type="button" id="loadExample">Load example rail</button>
         <button type="button" id="clearInputs">Clear rail</button>
+        <button type="button" id="printPage">Print / PDF</button>
       </div>
     </div>
     <div class="work">
@@ -46,37 +49,39 @@
         <small>Quantity x size: 3 x 4 is three 4" punches. A size on its own is unlimited.</small>
         <textarea id="dies" spellcheck="false"></textarea>
         <label class="chk" for="anySize"><input type="checkbox" id="anySize">Any punches, any size</label>
-        <small id="anySizeHelp" hidden>The list above is ignored. The plan picks the punch sizes that need the fewest punches.</small>
+        <small id="anySizeHelp" hidden>The list above is ignored. The plan picks sizes to minimize punches needed.</small>
         <label for="folds">Closing Bend Lengths</label>
         <details class="help">
-          <summary>Outside lengths in inches, one per line. <span class="more"></span></summary>
+          <summary>Outside lengths at non-default thicknesses: 34.57 @ .06. <span class="more"></span></summary>
           <ul>
-            <li>Commas work in place of new lines.</li>
-            <li>Fractions work: 12 3/4, 5/8.</li>
-            <li>10 x 2 means two bends of <span data-inches="10">10"</span>.</li>
-            <li>A line with *** keeps the bends above it and below it in separate setups.</li>
+            <li>Separate lengths with commas or new lines.</li>
+            <li>Fractions work, mix with decimals if desired: 12 3/4 or 12.75 are fine. </li>
+            <li>An entry of *** keeps the bends above it and below it in separate setups.</li>
             <li>To give one bend its own metal thickness, add @ and the thickness: 27 @ .16.</li>
           </ul>
         </details>
         <textarea id="folds" spellcheck="false"></textarea>
+        <label class="chk" for="singleNest"><input type="checkbox" id="singleNest">Single left-aligned nest</label>
+        <small id="singleNestHelp" hidden>Every bend's left end hangs past the left end of the first punch. *** lines are ignored.</small>
       </div>
       <div class="out">
         <section class="panel" id="chartPanel">
           <div class="drawhead">
             <h2 style="margin:0">Ram Rail <span class="calculating" id="calculating" role="status" hidden>Calculating…</span></h2>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button type="button" id="punchesOnly" aria-pressed="false">Punches only</button>
+              <button type="button" id="punchesOnly" aria-pressed="false">Punch layout</button>
               <div class="seg"><button type="button" id="zoomSetup" aria-pressed="true">Setup</button><button type="button" id="zoomBed" aria-pressed="false">Total Ram</button></div>
               <div class="seg"><button type="button" id="showDecimals" aria-pressed="true">Decimal</button><button type="button" id="showFractionsButton" aria-pressed="false">Fraction</button></div>
             </div>
           </div>
           <p class="offer" id="separationNotice" hidden></p>
+          <p class="offer" id="timeNotice" hidden>The search ran out of time before trying every arrangement, so one with fewer punches may exist.</p>
           <div class="offer" id="simplerOffer" hidden><span id="simplerOfferText"></span><button type="button" id="simplerOfferButton"></button></div>
           <div class="err" id="errorNotice" role="alert" hidden></div>
           <div class="scroll" id="drawingScroller"><svg id="drawing" role="img" aria-label="Punch arrangement drawing"></svg></div>
           <div id="sizePopup" hidden></div>
-          <div class="legend" id="fullLegend"><span><i style="background:var(--steel)"></i>Punch</span><span><i style="background:var(--gap)"></i>Clearance Gap</span><span><i style="background:var(--fold)"></i>Break Length</span><span id="metalLegend" hidden><i style="background:var(--metal)"></i>Metal (drawn at least 5px thick; dashed line: its centerline)</span><span>Positions are measured from the left end of the first punch.</span><span>Hover over a punch or gap for its size.</span></div>
-          <div class="legend" id="punchesOnlyLegend" hidden><span>Each line runs from the left end of the first punch to the right end of a punch, with that distance written at its end.</span></div>
+          <div class="legend" id="fullLegend"><span><i style="background:var(--steel)"></i>Punch</span><span><i style="background:var(--gap)"></i>Clearance Gap</span><span><i style="background:var(--fold)"></i>Break Length</span><span>Positions are measured from the left end of the first punch.</span><span class="screenOnly">Hover over a punch or gap for its size.</span></div>
+          <div class="legend" id="punchesOnlyLegend" hidden><span>Above the rail: the length of each gap. Below the punches: the distance from the left end of the first punch to the right end of each punch.</span></div>
         </section>
         <section class="panel" id="pullPanel"><h2>Punches to pull</h2><div class="pull" id="pullCards"></div></section>
       </div>
@@ -87,20 +92,21 @@
     <div class="tools"><button type="button" id="copySheet">Copy writeup</button><span class="note" id="copyStatus"></span></div>
     <div id="results"></div>
   </details>
-  <details class="panel">
+  <details class="panel" id="planRules">
     <summary>How the plan is built</summary>
     <ul class="rules">
-      <li>Break lengths are outside dimensions. The middle of the metal sits half its thickness in from each end, so a break's two gaps are its length minus its thickness apart.</li>
-      <li>Each break end lands in a clearance gap with at least <span data-inches="0.0625">1/16"</span> between the metal and the punch on each side. The metal is centered in the gap where possible, and shifts off center when that saves a punch or makes the layout fit.</li>
-      <li>A clearance gap is at least the clearance gap minimum, or the metal thickness plus <span data-inches="0.125">1/8"</span> if that is more. No gap under a break is wider than the clearance gap maximum.</li>
+      <li>Bend lengths are outside dimensions. The plan measures to the middle of the metal, half a thickness in from each end, so a 10" bend in .105" metal measures 9.895" between those points.</li>
+      <li>Each bend end lands in a clearance gap with at least <span data-inches="0.0625">1/16"</span> between the metal and the punch on each side. The metal is centered in the gap where possible, and shifts off center when that saves a punch or makes the layout fit.</li>
+      <li>A clearance gap is at least the clearance gap minimum, or the metal thickness plus <span data-inches="0.125">1/8"</span> if that is more. No gap under a bend is wider than the clearance gap maximum.</li>
       <li>At the outside ends of a setup, the metal reaches no more than the clearance gap maximum past the last punch.</li>
-        <li>The ram only has to hold the rail from the first punch to the last. Positions count from the left end of the first punch, and metal can hang past either end without using up any ram.</li>
-      <li>Shorter breaks nest inside longer ones, and ends of several breaks can share a gap. Breaks with the same length and thickness use the same spot.</li>
+      <li>The ram only has to hold the rail from the first punch to the last. Positions count from the left end of the first punch, and metal can hang past either end without using up any ram.</li>
+      <li>Shorter bends nest inside longer ones, and ends of several breaks can share a gap. Bends with the same length and thickness use the same spot.</li>
       <li>The plan uses the fewest punches it can find within your stock. Ties go to fewer separate setups, then to metal closest to center.</li>
+      <li>A *** line in the bend list splits it. Bends above and below never nest in each other, so each part gets its own setups, side by side on the ram. If that does not fit, the page says so and plans all the bends together.</li>
       <li>With "Any punches, any size" checked, the stock is ignored and every punch can be as long as the job needs, down to <span data-inches="0.25">1/4"</span>. Sizes are rounded to the nearest <span data-inches="0.0625">1/16"</span> where the gaps allow it, and finer where they don't. Among plans with the same number of punches, ones <span data-inches="1">1"</span> or longer are preferred.</li>
-      <li>A *** line in the bend list splits it. Breaks above and below never nest in each other, so each part gets its own setups, side by side on the ram. If that does not fit, the page says so and plans all the breaks together.</li>
-      <li>When 4 or more breaks are stacked inside each other, the page looks for a simpler layout: the fewest levels of nesting that fit on the ram, then the fewest punches. It is offered when it removes at least a quarter of the levels.</li>
-      <li>With up to 9 different breaks, the search covers every way of nesting them. With more, there can be too many to cover, so it tries as many as it can. It stops after a few seconds and shows the best layout found, so with a long list a layout with fewer punches may exist.</li>
+      <li>With "Single left-aligned nest" checked, the left end of every bend hangs past the first punch, in one shared open gap. Only the right ends sit in gaps along the rail. If the bends cannot be arranged that way, the page says why. *** lines are ignored, and no simpler layout is offered.</li>
+      <li>When 4 or more bends are stacked inside each other, the page looks for a simpler layout: the fewest levels of nesting that fit on the ram, then the fewest punches. It is offered when it removes at least a quarter of the levels.</li>
+      <li>With up to 9 different bends, the search covers every way of nesting them. With more, there can be too many to cover, so it tries as many as it can. It stops after about 10 seconds and shows the best layout found, so with a long list a layout with fewer punches may exist.</li>
     </ul>
   </details>
 </main>
@@ -113,6 +119,23 @@
   <div class="scroll" id="simplerScroller"><svg id="simplerDrawing" role="img" aria-label="Simpler punch arrangement drawing"></svg></div>
   <p class="note">"Use this layout" puts it on the page with its punch list and job writeup. You can switch back there.</p>
 </dialog>
+<!-- What gets printed. Hidden on screen; js/ui/print.js fills it. -->
+<div id="printSheet">
+  <div class="printHead"><h1>Closing Bend Punch Calculator</h1><div class="figs" id="printFigures"></div></div>
+  <p class="offer" id="printStale" hidden>The page was still calculating: this layout is for the inputs before the last change.</p>
+  <div id="printNotices"></div>
+  <div id="printCharts"></div>
+  <div id="printLegend"></div>
+  <div id="printDetails">
+  <div id="printLists">
+  <section id="printPull"><h2>Punches to pull</h2><div class="pull" id="printPullCards"></div></section>
+  <section id="printBreaks"><h2>Closing bends<small>Outside length, then metal thickness</small></h2><div id="printBreakList"></div></section>
+  </div>
+  <dl id="printInputs"></dl>
+  </div>
+  <section id="printWriteup"><h2>Job writeup</h2><div id="printWriteupBody"></div></section>
+  <section id="printRules"><h2>How the plan is built</h2><div id="printRulesBody"></div></section>
+</div>
 <script src="js/solver/parse.js"></script>
 <script src="js/solver/format.js"></script>
 <script src="js/solver/die-tables.js"></script>
@@ -123,9 +146,11 @@
 <script src="js/solver/placement.js"></script>
 <script src="js/solver/check.js"></script>
 <script src="js/solver/solve.js"></script>
+<script src="js/solver/single-nest.js"></script>
 <script src="js/solver/setups.js"></script>
 <script src="js/ui/drawing.js"></script>
 <script src="js/ui/background.js"></script>
 <script src="js/ui/page.js"></script>
+<script src="js/ui/print.js"></script>
 </body>
 </html>

@@ -12,6 +12,7 @@ if (typeof module !== 'undefined') {
 
 // Like solveLayout(), but folds in different groups go in separate setups,
 // side by side on the ram. When that cannot be done, the groups are ignored.
+// They are also ignored with input.singleNest, which allows only one setup.
 // With more than one group the layout also has
 //   separation: { kept: true }, or
 //   separation: { kept: false, reason, ramNeeded }
@@ -22,6 +23,7 @@ if (typeof module !== 'undefined') {
 //   'time'    the search ran out of time
 //   'layout'  no arrangement of these dies keeps them apart
 function solveInGroups(input) {
+  if (input.singleNest) return solveLayout(input);
   const longest = new Map();   // group -> its longest fold, between centrelines
   const spanOf = fold => fold.length - fold.thickness;
   for (const fold of input.folds) {
@@ -29,9 +31,12 @@ function solveInGroups(input) {
   }
   if (longest.size < 2) return solveLayout(input);
 
+  const startedAt = Date.now();
   const apart = solveLayout({ ...input, isInnerCheck: true });
   if (apart.ok) return { ...apart, separation: { kept: true } };
-  const together = solveLayout({ ...input, folds: input.folds.map(fold => ({ ...fold, group: 0 })) });
+  // When that took long, the second search is a shorter one.
+  const timeLimit = Date.now() - startedAt > 3000 ? 4000 : undefined;
+  const together = solveLayout({ ...input, timeLimit, folds: input.folds.map(fold => ({ ...fold, group: 0 })) });
   if (!together.ok) return together;
 
   const ramNeeded = leastRamFor([...longest.values()], input.maxGap);
@@ -56,10 +61,10 @@ const HEAVILY_NESTED = 4;
 // that is easier to follow: the fewest levels of nesting that fit on the ram
 // (from 2 up), and with those the fewest dies. It has to take off at least a
 // quarter of the levels. Returns null when "layout" is not heavily nested, or
-// nothing simpler fits.
+// nothing simpler fits, or with input.singleNest, which rules out other nestings.
 function findSimplerLayout(input, layout) {
   const levels = levelsOf(layout);
-  if (levels < HEAVILY_NESTED) return null;
+  if (input.singleNest || levels < HEAVILY_NESTED) return null;
   const grouped = layout.separation && layout.separation.kept;
   const folds = grouped ? input.folds : input.folds.map(fold => ({ ...fold, group: 0 }));
   const deadline = Date.now() + 3000;

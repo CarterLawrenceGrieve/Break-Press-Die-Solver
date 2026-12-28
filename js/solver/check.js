@@ -10,7 +10,7 @@ if (typeof module !== 'undefined') var { formatInches } = require('./format.js')
 // (empty when the layout is good). This does not trust the steps before it:
 // it measures the finished positions directly.
 function checkLayout(setup, placed) {
-  const { folds, dieSizes, quantityAvailable, endGap, maxGap, bedLength, sideClearance } = setup;
+  const { folds, dieSizes, quantityAvailable, endGap, maxGap, bedLength, sideClearance, singleNest } = setup;
   const { placedDies, placedFolds } = placed;
   const problems = [];
   const TOLERANCE = 1e-6;
@@ -49,6 +49,7 @@ function checkLayout(setup, placed) {
       if (gap > maxGap + TOLERANCE) problems.push(`Gap of ${formatInches(gap)} inside break ${name}`);
     }
   }
+  if (singleNest && placedFolds.some(fold => fold.start > placedDies[0].start)) problems.push('A break does not start left of the first punch');
   // The rail starts at the first punch (0") and the ram has to hold it up to
   // the last one. Metal may hang past either end (its limit is checked above).
   if (placedDies.length && Math.abs(placedDies[0].start) > TOLERANCE) problems.push('The first punch is not at 0"');

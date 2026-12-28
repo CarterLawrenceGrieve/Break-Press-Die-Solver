@@ -1,0 +1,53 @@
+/* The printed page: letter paper, landscape. js/ui/print.js fills #printSheet
+   with what is showing; on paper it is the only thing that appears. index.html
+   loads this file for print only (media="print"), and styles.css hides the
+   sheet on screen. print.js switches it on for a moment to measure the sheet. */
+@page{size:11in 8.5in;margin:.4in}
+:root{color-scheme:light;--bg:#fff}
+body{background:#fff;font-size:10.5pt;line-height:1.35;overflow:visible}
+body>*{display:none!important}
+body>#printSheet{display:block!important}
+#printSheet *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#printSheet h1{font-size:20pt}
+#printSheet h2{font-size:14pt;margin:0 0 5pt;break-after:avoid}
+.printHead{display:flex;justify-content:space-between;align-items:end;gap:24pt;padding-bottom:4pt;margin-bottom:6pt;border-bottom:2px solid var(--ink)}
+#printSheet .figs{flex-wrap:nowrap;gap:22pt}
+#printSheet .figs .big{font-size:19pt}
+#printSheet .figs span{font-size:9.5pt}
+#printSheet .err,#printSheet .offer{font-size:11pt;padding:6pt 10pt;margin:0 0 8pt}
+/* The lists and the settings line stay together when they fit on one page. */
+#printDetails,.printChart,#printPull,#printBreaks li,#printInputs>div{break-inside:avoid}
+.printChart svg{display:block;width:100%;height:auto}
+.printChart text{font:600 13px Barlow,sans-serif;fill:var(--ink)}
+.printChart .lbl{paint-order:stroke;stroke:#fff;stroke-width:4px}
+.printChart .hover{fill:none}
+.printChart+.printChart{break-before:page}
+.printChart p{margin:0 0 4pt;font-size:10pt;font-weight:600}
+#printLegend{break-before:avoid}
+#printSheet .legend{font-size:9.5pt;margin-top:4pt}
+#printLists{display:grid;grid-template-columns:2fr 3fr;gap:.35in;margin-top:5pt}
+#printPull[hidden]+#printBreaks{grid-column:1/-1}
+#printInputs,#printRules{margin-top:5pt}
+#printSheet .pull{display:flex;flex-wrap:wrap;gap:5pt}
+#printSheet .pull div{padding:1.5pt 7pt;line-height:1.15}
+#printSheet .pull .big{font-size:15pt}
+#printSheet .pull span{font-size:9.5pt;color:var(--ink)}
+#printBreaks h2 small{font:500 9.5pt Barlow,sans-serif;letter-spacing:0;color:var(--mute);margin-left:6pt}
+#printBreaks h3{font-size:10pt;margin:6pt 0 2pt;break-after:avoid}
+#printBreaks ol{columns:3;column-gap:.3in;margin:0;padding:0;list-style:none;font-size:10pt;line-height:1.25;font-variant-numeric:tabular-nums}
+#printBreaks li{display:flex;justify-content:space-between;padding:1.5pt 0;border-bottom:1px solid var(--line)}
+#printInputs{display:flex;flex-wrap:wrap;gap:2pt 22pt;padding-top:4pt;border-top:1px solid var(--line);font-size:9.5pt}
+#printInputs div{display:flex;gap:6pt}
+#printInputs dt{color:var(--mute);white-space:nowrap}
+#printInputs dd{margin:0;font-weight:600}
+/* The writeup starts a page and runs down two columns. */
+#printWriteup{break-before:page}
+#printWriteup .cols{display:block;columns:2;column-gap:.35in;margin:0}
+#printWriteup .scroll{overflow:visible}
+#printWriteup .jobSetup{margin-bottom:12pt}
+#printWriteup table{font-size:9.5pt}
+#printWriteup th{font-size:8.5pt;padding:3pt 5pt}
+#printWriteup td{padding:2.5pt 5pt}
+#printWriteup td small{font-size:8.5pt}
+#printWriteup tr,#printRules{break-inside:avoid}
+#printSheet .rules{font-size:9.5pt;margin:0;color:var(--ink)}

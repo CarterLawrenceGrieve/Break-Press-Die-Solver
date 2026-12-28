@@ -36,6 +36,7 @@
 //   placement.js       exact positions
 //   check.js           checking every rule
 //   any-size.js        planning with punches of any size
+//   single-nest.js     putting every fold in one left-aligned nest
 //   setups.js          keeping *** groups apart, and the simpler layouts
 // None of them has page code, so they can be run and tested on their own
 // with Node.js: require('./js/solver/solve.js') gives the whole solver.
@@ -50,6 +51,7 @@ if (typeof module !== 'undefined') {
   var { placeDiesAndFolds } = require('./placement.js');
   var { checkLayout } = require('./check.js');
   var { anySizeTables, anySizeNestings, SMALLEST_ANY_SIZE } = require('./any-size.js');
+  var { findSingleNest, explainSingleNest } = require('./single-nest.js');
 }
 
 // The least room between the metal and the die on each side of it.
@@ -61,19 +63,29 @@ const SIDE_CLEARANCE = 1 / 16;
 //   stock:         [{ size, quantity }]   (or dies: [sizes], all unlimited),
 //   anySize:       true to use dies of any size, as many as needed, instead of
 //                  the stock (see any-size.js),
+//   singleNest:    true to put the left end of every fold in the open space
+//                  left of the first die (see single-nest.js); ignores groups,
 //   endGap:        end-of-fold gap (the narrowest a gap at a fold end may be),
 //   maxGap:        largest gap allowed under a fold,
 //   bedLength:     press brake length,
 //   sideClearance: least room each side of the metal (1/16" when left out),
 //   maxLevels:     most folds stacked inside each other (no limit when left out),
-//   timeLimit:     most time to search, in ms (4000 when left out)
+//   timeLimit:     about the most time to search, in ms (SEARCH_TIME when left out)
 // }
 //
 // Returns either { ok: false, errors: [messages] }, where showLengths() in
 // format.js turns each message into text, or a finished layout,
 // described at the bottom of this function.
+// Most time to search for one layout, in ms. It stops sooner when every way of
+// nesting has been covered. The plain chains get at most CHAIN_TIME of it, and
+// the other nestings, where long lists find their best layouts, get the rest.
+const SEARCH_TIME = 10000;
+const CHAIN_TIME = 4000;
+
 function solveLayout(input) {
+  const startedAt = Date.now();
   const anySize = input.anySize === true;
+  const singleNest = input.singleNest === true;
   if (anySize) input = { ...input, stock: [], dies: [] };
   else if (input.stock) input = { ...input, dies: input.stock.map(die => die.size) };
 
@@ -91,7 +103,7 @@ function solveLayout(input) {
   if (inputErrors.length) return { ok: false, errors: inputErrors };
 
   // Each fold as { length, thickness }; a plain number has no thickness.
-  const typedFolds = input.folds.map(fold => (typeof fold === 'number' ? { length: fold, thickness: 0, group: 0 } : { length: fold.length, thickness: fold.thickness || 0, group: fold.group || 0 }));
+  const typedFolds = input.folds.map(fold => (typeof fold === 'number' ? { length: fold, thickness: 0, group: 0 } : { length: fold.length, thickness: fold.thickness || 0, group: singleNest ? 0 : fold.group || 0 }));
   const nameOf = fold => markLength(fold.length) + (fold.thickness ? ' @ ' + markLength(fold.thickness) : '');
   const foldErrors = [];
   for (const fold of typedFolds) {
@@ -176,7 +188,8 @@ function solveLayout(input) {
   }
   const setup = {
     folds, foldCount, dieSizes, quantityAvailable, endGap, maxGap, bedLength, sideClearance, TOLERANCE,
-    gridStep, unit, unitSteps, maxGapUnits, outerGap, anySize, maxLevels: input.maxLevels,
+    gridStep, unit, unitSteps, maxGapUnits, outerGap, anySize, singleNest, maxLevels: input.maxLevels,
+    listingTime: input.timeLimit ? 1000 : undefined,   // ms; a shorter search lists for less time too (see nesting.js)
     minGapUnits: Math.ceil(endGap / unit - 1e-6),
     maxGapSteps: Math.floor(maxGap / gridStep + 1e-6),
     dieSizeSteps: dieSizes.map(size => Math.max(1, Math.round(size / gridStep))),
@@ -184,20 +197,23 @@ function solveLayout(input) {
   };
 
   // --- Step 5: find the best layout ---------------------------------------
-  const tables = anySize ? anySizeTables(setup) : buildDieTables(setup);
-  const anySizeFirst = anySize ? anySizeNestings(setup) : null;
-  const nestingLists = !anySize ? listNestings(setup, tables)
+  // A single left-aligned nest has a search of its own and needs none of these.
+  const tables = singleNest ? null : anySize ? anySizeTables(setup) : buildDieTables(setup);
+  const anySizeFirst = anySize && !singleNest ? anySizeNestings(setup) : null;
+  const nestingLists = singleNest ? [] : !anySize ? listNestings(setup, tables)
     : anySizeFirst.proven && foldCount > 9 ? [anySizeFirst.list]   // nothing better among the many others
       : [anySizeFirst.list, ...listNestings(setup, tables)];
 
   // Goes through each list of nestings, best first, and keeps the layout with the
   // fewest dies, then the fewest setups, then the metal closest to centre.
   // Returns { best, timedOut }.
-  function findLayout(useStock) {
+  function findLayout(useStock, timeLimit = input.timeLimit) {
     const thisSetup = useStock ? setup : { ...setup, quantityAvailable: dieSizes.map(() => Infinity) };
-    let deadline = Date.now() + (input.timeLimit || 4000); // give up after about 4 seconds
+    if (singleNest) return findSingleNest(thisSetup, timeLimit || SEARCH_TIME);
+    let deadline = Date.now() + (timeLimit || CHAIN_TIME);
     let calls = 0;
     let timedOut = false;
+    let anyTimedOut = nestingLists.some(list => list.incomplete);
     const outOfTime = () => {
       if (!timedOut && (++calls & 255) === 0 && Date.now() > deadline) timedOut = true;
       return timedOut;
@@ -232,10 +248,11 @@ function solveLayout(input) {
 
     for (const list of nestingLists) for (const nesting of list) {
       if (list !== nestingLists[0] && !triedOthers) {
-        // The plain chains are done: a little more time for the other nestings.
+        // The plain chains are done: the rest of the time is for the other nestings.
         triedOthers = true;
+        anyTimedOut = anyTimedOut || timedOut;
         timedOut = false;
-        deadline = Date.now() + 1500;
+        deadline = timeLimit ? Date.now() + 1500 : Math.max(Date.now() + 1500, startedAt + SEARCH_TIME);
       }
       if (best && nesting.lowest > best.dieCount) break;
       if (nesting.lowest > mostDies(nesting.setups)) continue;
@@ -254,13 +271,15 @@ function solveLayout(input) {
         if (failures < 30) break;
       }
     }
-    return { best, timedOut };
+    return { best, timedOut: anyTimedOut || timedOut };
   }
   let { best: result, timedOut } = findLayout(true);
   if (!result && anySize && nestingLists.length === 1) {
     nestingLists.push(...listNestings(setup, tables));
     ({ best: result, timedOut } = findLayout(true));
   }
+  // With any size, the first nesting listed gives a true lower limit: nothing beats it.
+  if (result && anySizeFirst && anySizeFirst.list.length && result.dieCount <= anySizeFirst.list[0].lowest) timedOut = false;
   if (result && anySize) {
     // The same plan with round punch sizes.
     const rounded = placeDiesAndFolds({ ...setup, roundSizes: true }, result.plan);
@@ -271,23 +290,36 @@ function solveLayout(input) {
   if (!result) {
     if (input.isInnerCheck) return { ok: false, timedOut, errors: ['These breaks cannot all be fitted together.'] };
     const stockIsLimited = quantityAvailable.some(quantity => isFinite(quantity));
-    const unlimited = stockIsLimited ? findLayout(false).best : null;
+    const unlimited = stockIsLimited ? findLayout(false, input.timeLimit || 4000).best : null;
     return { ok: false, errors: unlimited ? explainShortStock(unlimited) : [explainWhyBreaksDoNotFit()] };
   }
 
   // It works with unlimited dies: say which sizes run short.
   function explainShortStock(unlimited) {
+    const wanted = singleNest ? 'single left-aligned nest' : 'layout';
     const messages = [timedOut
-      ? 'No layout within the punches in stock was found in the time allowed. The stock may be too tight for these breaks.'
-      : 'No layout fits the punches in stock.'];
+      ? `No ${wanted} within the punches in stock was found in the time allowed. The stock may be too tight for these breaks.`
+      : `No ${wanted} fits the punches in stock.`];
+    // For a single left-aligned nest: is one more punch enough?
+    if (singleNest) {
+      const helpDeadline = Date.now() + 3000;
+      const enough = dieSizes.filter((size, i) => isFinite(quantityAvailable[i]) && Date.now() < helpDeadline && findSingleNest(
+        { ...setup, quantityAvailable: quantityAvailable.map((quantity, other) => quantity + (other === i ? 1 : 0)) }, 400).best);
+      if (enough.length) {
+        messages.push(`One more punch would be enough${enough.length > 1 ? ', in any one of these sizes' : ''}: ${enough.map(markLength).join(', ')}.` +
+          ' You can also uncheck "Single left-aligned nest" so the breaks can be arranged other ways.');
+        return messages;
+      }
+    }
     const countBySize = {};
     unlimited.placedDies.forEach(die => { countBySize[die.size] = (countBySize[die.size] || 0) + 1; });
     const shortSizes = Object.keys(countBySize).map(Number)
       .filter(size => countBySize[size] > (stockBySize.get(size) ?? Infinity))
       .sort((a, b) => b - a);
     const shortList = shortSizes.map(size => countBySize[size] + ' × ' + markLength(size) + ' (you have ' + stockBySize.get(size) + ')').join(', ');
-    messages.push(`With unlimited punches the best layout uses ${unlimited.placedDies.length} punches` + (shortSizes.length ? `, including ${shortList}.` : '.') +
-      ' Add more punches of those sizes, add another size, or change the breaks.');
+    messages.push(`With unlimited punches the best ${wanted} uses ${unlimited.placedDies.length} punches` + (shortSizes.length ? `, including ${shortList}.` : '.') +
+      ' Add more punches of those sizes, add another size, or change the breaks.' +
+      (singleNest ? ' You can also uncheck "Single left-aligned nest" so the breaks can be arranged other ways.' : ''));
     return messages;
   }
 
@@ -297,7 +329,7 @@ function solveLayout(input) {
     const deadline = Date.now() + 3000;
     const expanded = fold => Array.from({ length: fold.count }, () => ({ length: fold.length, thickness: fold.thickness }));
     const works = (someFolds, ram = bedLength) => solveLayout({
-      folds: someFolds.flatMap(expanded), dies: dieSizes, anySize, endGap, maxGap, bedLength: ram, sideClearance, isInnerCheck: true,
+      folds: someFolds.flatMap(expanded), dies: dieSizes, anySize, singleNest, endGap, maxGap, bedLength: ram, sideClearance, isInnerCheck: true, timeLimit: 4000,
     }).ok;
 
     // (a) A break that is impossible on its own, with any number of dies.
@@ -306,6 +338,8 @@ function solveLayout(input) {
       if (anySize) return `Break ${impossible.map(nameOf).join(', ')} is too short to fit over a punch. The shortest punch this plans with is ${markLength(SMALLEST_ANY_SIZE)}, and each end needs at least ${markLength(sideClearance)} between the metal and the punch.`;
       return `No combination of the listed punches fits break ${impossible.map(nameOf).join(', ')}. Each end needs at least ${markLength(sideClearance)} between the metal and the last punch and can reach at most ${markLength(maxGap)} past it, with gaps between punches no wider than ${markLength(maxGap)}. Try adding a smaller punch size.`;
     }
+
+    if (singleNest) return explainSingleNest(setup, nameOf, works);
 
     // (b) A break too thick for a gap between punches.
     const thick = folds.filter(fold => fold.minGap > maxGap + TOLERANCE);
@@ -378,6 +412,7 @@ function solveLayout(input) {
     }),
     countBySize,                    // { size: number of dies used }
     totalDies: placedDies.length,
+    timedOut,                       // true: the search did not finish, so fewer dies may be possible
     endGap,
     maxGap,
     bedLength,

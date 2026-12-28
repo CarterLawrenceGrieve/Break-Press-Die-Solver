@@ -26,13 +26,13 @@ function parseLength(text) {
 }
 
 // Reads the list of fold lengths. Items are separated by commas, semicolons,
-// tabs or new lines. "12 x 2" means two folds of 12 inches. "27 @ .16"
-// gives that fold its own metal thickness (here 0.16"); the two can be
-// combined, as "27 x 2 @ .16" or "27 @ .16 x 2". "***" splits the list into
-// groups that should not nest in each other.
-// Returns { folds: [{ length, thickness, group }...],
+// tabs or new lines. Each item is one fold: a quantity such as "12 x 2" is
+// not read. "27 @ .16" gives that fold its own metal thickness (here 0.16").
+// "***" splits the list into groups that should not nest in each other.
+// Returns { folds: [{ length, thickness, group, lengthText, thicknessText }...],
 //           unreadable: [items that could not be read] },
-// where thickness is null for folds typed without one, and group counts the
+// where thickness is null for folds typed without one, the texts are what was
+// typed, and group counts the
 // "***" lines that have folds on both sides: 0 above the first, then 1, ...
 function parseFoldList(text) {
   const folds = [];
@@ -52,20 +52,12 @@ function parseFoldList(text) {
       thicknessText = atMatch[2];
     }
 
-    // "x 2" may follow the length or the thickness.
-    let repeat = 1;
-    const repeatPattern = /^(.*?)\s*[x×]\s*(\d+)$/i;
-    const lengthRepeat = lengthText.match(repeatPattern);
-    const thicknessRepeat = thicknessText === null ? null : thicknessText.match(repeatPattern);
-    if (lengthRepeat) { lengthText = lengthRepeat[1]; repeat = Number(lengthRepeat[2]); }
-    else if (thicknessRepeat) { thicknessText = thicknessRepeat[1]; repeat = Number(thicknessRepeat[2]); }
-
     const length = parseLength(lengthText);
     const thickness = thicknessText === null ? null : parseLength(thicknessText);
     const thicknessReadable = thickness === null || (isFinite(thickness) && thickness >= 0);
     if (isFinite(length) && length > 0 && thicknessReadable) {
-      if (newGroup && repeat) { group++; newGroup = false; }
-      for (let i = 0; i < repeat; i++) folds.push({ length, thickness, group });
+      if (newGroup) { group++; newGroup = false; }
+      folds.push({ length, thickness, group, lengthText, thicknessText });
     } else {
       unreadable.push(item);
     }

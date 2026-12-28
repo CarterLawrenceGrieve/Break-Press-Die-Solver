@@ -61,8 +61,9 @@ function leastRamFor(folds, maxGap) {
 // setup.maxLevels, when given, is the most folds that may be stacked inside
 // each other (1 = nothing nested). The simpler layouts use it (see setups.js).
 // Returns one or two lists of { parentOf, setups, lowest }: every nesting, or
-// the plain chains and then the others.
-const LISTING_TIME = 1000; // ms
+// the plain chains and then the others. A list that ran out of time is marked
+// "incomplete".
+const LISTING_TIME = 2000; // ms
 function listNestings(setup, tables) {
   const { foldCount, bedLength, unit, unitSteps, endGap, maxGap, outerGap, TOLERANCE } = setup;
   // Rounded the generous way here, so that no nesting is ruled out by rounding.
@@ -173,8 +174,10 @@ function listNestings(setup, tables) {
   chainsOnly = true;
   const chains = listThem();
   chainsOnly = false;
-  deadline = Date.now() + LISTING_TIME;
-  return [chains, listThem()];
+  deadline = Date.now() + (setup.listingTime || LISTING_TIME);
+  const others = listThem();
+  others.incomplete = outOfTime;
+  return [chains, others];
 }
 
 // The fewest dies for one nesting, with unlimited stock, working from the
