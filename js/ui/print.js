@@ -2,8 +2,9 @@
 // The printed page. "Print / PDF" (or Ctrl+P) fills the print sheet at the end
 // of index.html with what is showing on the page, and css/print.css hides
 // everything else on paper. Loaded after page.js; uses its page state.
-//   always           figures, the chart in the view on screen (over several
-//                    pages when it is very tall), punches to pull, break
+//   always           job name when there is one, figures, the chart in the view on screen (over several
+//                    pages when it is very tall), punches to pull,
+//                    punches in stock (or a note that any size is allowed), break
 //                    lengths and metal thicknesses as typed, other inputs
 //   only when open   job writeup, how the plan is built
 // =====================================================================
@@ -11,6 +12,7 @@
 const PRINT_WIDTH = 979;         // px across letter paper, landscape, between 0.4 inch margins
 const PRINT_HEIGHT = 730;        // px down the same page, a little less than the 739 there are
 const SMALLEST_PRINT_SCALE = 0.82; // the chart may shrink to this: its 13px labels are then 8pt on paper
+const LONG_STOCK = 24;            // sizes; more than this go across the page, not in a column
 
 // A copy of what an element shows, without its ids or anything meant only for the screen.
 function printCopy(id) {
@@ -58,14 +60,21 @@ function typedBreakLabels() {
   return (length, thickness) => typed.get(length + '/' + thickness) ?? breakLabel(length, thickness);
 }
 
+// The punches in stock in the order they were entered: size as typed, quantity.
+// With "Any punches, any size" checked the list is not used, so it only says that.
+function printStock() {
+  if (element('anySize').checked) return '<p>Any punches, any size</p>';
+  const itemFor = ({ sizeText, quantity }) =>
+    `<li><b>${escapeHtml(asTyped(sizeText))}</b><span>${isFinite(quantity) ? '×' + quantity : 'no limit'}</span></li>`;
+  return `<ol>${parseDieStock(element('dies').value).stock.map(itemFor).join('')}</ol>`;
+}
+
 // The other inputs, as one short line each.
 function printInputs() {
   const textOf = id => element(id).value.trim();
-  const listOf = id => textOf(id).split(/[\n,;]+/).map(item => item.trim()).filter(Boolean).join(',  ');
   const labelOf = id => document.querySelector(`label[for="${id}"]`).textContent.trim();
   const rows = ['bedLength', 'endGap', 'maxGap', 'defaultThickness'].map(id => [labelOf(id), textOf(id)]);
-  if (!element('dies').disabled) rows.push([labelOf('dies'), listOf('dies')]);
-  const checked = [...document.querySelectorAll('form input[type=checkbox]:checked')].map(box => labelOf(box.id));
+  const checked = [...document.querySelectorAll('form input[type=checkbox]:checked:not(#anySize)')].map(box => labelOf(box.id));
   if (checked.length) rows.push(['Options', checked.join(',  ')]);
   return rows.map(([name, value]) => `<div><dt>${escapeHtml(name)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('');
 }
@@ -89,7 +98,8 @@ function onPaper(measure) {
 
 // Draws the chart across the full width of the paper, in one of these ways,
 // the first that works:
-//   1. on one page together with the lists, with the rows below the punches
+//   1. on one page together with the lists (a long stock list in a flatter
+//      form if that is what it takes), with the rows below the punches
 //      closer together, or the whole chart a little smaller, if that is needed
 //   2. on a page of its own, in the same way, but shrinking further if it has to
 //   3. split: every page shows the rail, and the rows are shared out
@@ -122,10 +132,20 @@ function drawPrintCharts() {
     const bottomOf = id => element(id).getBoundingClientRect().bottom - top;
     const chartHeight = draw(onlyChart, {});
     const roomAlone = PRINT_HEIGHT - (bottomOf('printLegend') - chartHeight);
-    const roomWithLists = PRINT_HEIGHT - (bottomOf('printDetails') - chartHeight);
+    const roomWithLists = () => {
+      const height = draw(onlyChart, {});   // before measuring: an earlier try may have left it smaller
+      return PRINT_HEIGHT - (bottomOf('printDetails') - height);
+    };
     const fits = (room, scales) => scales.some(scale => rowHeights.some(rowHeight =>
       draw(onlyChart, { rowHeight, clientWidth: Math.round(PRINT_WIDTH / scale) }) <= room));
-    if (fits(roomWithLists, [1, 0.91]) || fits(roomAlone, [1, 0.91, SMALLEST_PRINT_SCALE])) return;
+    const lists = element('printLists');
+    const isLong = element('printStockList').querySelectorAll('li').length > LONG_STOCK;
+    for (const form of isLong ? ['stockWide', 'stockLine'] : ['', 'stockWide', 'stockLine']) {
+      lists.className = form;
+      if (fits(roomWithLists(), [1, 0.91])) return;
+    }
+    lists.className = isLong ? 'stockWide' : '';
+    if (fits(roomAlone, [1, 0.91, SMALLEST_PRINT_SCALE])) return;
 
     // Split. One row more adds the same height every time, so two sizes tell how many fit.
     charts.replaceChildren();
@@ -148,6 +168,7 @@ function fillPrintSheet() {
   const put = (id, ...parts) => element(id).replaceChildren(...parts);
 
   element('printStale').hidden = element('calculating').hidden;
+  element('printJobName').textContent = element('jobName').value.trim();
   put('printFigures', ...printCopy('headlineFigures').childNodes);
   put('printNotices', ...['separationNotice', 'errorNotice'].filter(id => !element(id).hidden).map(printCopy));
   element('printCharts').hidden = !hasLayout;
@@ -157,6 +178,8 @@ function fillPrintSheet() {
     put('printLegend', ...['fullLegend', 'punchesOnlyLegend'].filter(id => !element(id).hidden).map(printCopy));
     put('printPullCards', ...printCopy('pullCards').childNodes);
   }
+  element('printLists').className = '';
+  element('printStockList').innerHTML = printStock();
   element('printBreakList').innerHTML = printBreaks();
   element('printInputs').innerHTML = printInputs();
 

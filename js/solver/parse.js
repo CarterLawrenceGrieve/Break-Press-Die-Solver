@@ -68,9 +68,10 @@ function parseFoldList(text) {
 // Reads the dies in stock. Each item is "quantity x size", such as "3 x 4"
 // for three 4" dies. A size with no quantity counts as unlimited (Infinity). The same size
 // listed twice has its quantities added together.
-// Returns { stock: [{ size, quantity }...], unreadable: [...] }.
+// Returns { stock: [{ size, quantity, sizeText }...], unreadable: [...] }, where
+// sizeText is the size as first typed.
 function parseDieStock(text) {
-  const quantityBySize = new Map();
+  const entryBySize = new Map();
   const unreadable = [];
   for (const piece of String(text).split(/[,;\n\t]+/)) {
     const item = piece.trim();
@@ -90,10 +91,12 @@ function parseDieStock(text) {
       continue;
     }
     const sizeKey = Number(size.toFixed(6)); // so 0.5 and 1/2 count as the same size
-    if (quantity > 0) quantityBySize.set(sizeKey, (quantityBySize.get(sizeKey) || 0) + quantity);
+    if (!(quantity > 0)) continue;
+    const entry = entryBySize.get(sizeKey);
+    if (entry) entry.quantity += quantity;
+    else entryBySize.set(sizeKey, { size: sizeKey, quantity, sizeText });
   }
-  const stock = [...quantityBySize].map(([size, quantity]) => ({ size, quantity }));
-  return { stock, unreadable };
+  return { stock: [...entryBySize.values()], unreadable };
 }
 
 // Lets Node.js load this file for testing.

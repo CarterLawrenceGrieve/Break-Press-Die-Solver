@@ -10,6 +10,7 @@
   js/ui/background.js  runs the solver without freezing the page
   js/ui/page.js      reads the form, calls the solver, shows the results
   js/ui/print.js     fills the printed page, laid out by css/print.css
+  js/ui/jobs.js      saves, loads and exports jobs
   The scripts are plain files loaded in order at the bottom of this page, so
   it works opened straight from disk with no server or build step.
 -->
@@ -28,7 +29,19 @@
     <h1>Closing Bend Punch Calculator</h1>
     <p>Enter outside dimension at each closing bend and available punches.  Results: Punch arrangement where both ends of each break land in a clearance gap, using as few punches as possible.</p>
   </div>
-  <div class="figs" id="headlineFigures" aria-live="polite"></div>
+  <div class="job">
+    <div class="jobName">
+      <label for="jobName">Job Name</label><span id="saveStatus" role="status"></span>
+      <input id="jobName" maxlength="80" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="tools">
+      <button type="button" id="saveJob">Save</button>
+      <button type="button" id="openLoadDialog">Load</button>
+      <button type="button" id="exportJob">Export</button>
+      <button type="button" id="printPage">Print / PDF</button>
+    </div>
+    <p class="jobProblem" id="jobProblem" role="alert" hidden></p>
+  </div>
 </header>
 <main>
   <form onsubmit="return false">
@@ -40,7 +53,6 @@
       <div class="tools">
         <button type="button" id="loadExample">Load example rail</button>
         <button type="button" id="clearInputs">Clear rail</button>
-        <button type="button" id="printPage">Print / PDF</button>
       </div>
     </div>
     <div class="work">
@@ -67,7 +79,13 @@
       <div class="out">
         <section class="panel" id="chartPanel">
           <div class="drawhead">
-            <h2 style="margin:0">Ram Rail <span class="calculating" id="calculating" role="status" hidden>Calculating…</span></h2>
+            <div class="railTitle">
+              <h2>Ram Rail</h2>
+              <div class="railFigures">
+                <div class="figs" id="headlineFigures" aria-live="polite"></div>
+                <span class="calculating" id="calculating" role="status" hidden>Calculating…</span>
+              </div>
+            </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button type="button" id="punchesOnly" aria-pressed="false">Punch layout</button>
               <div class="seg"><button type="button" id="zoomSetup" aria-pressed="true">Setup</button><button type="button" id="zoomBed" aria-pressed="false">Total Ram</button></div>
@@ -119,9 +137,25 @@
   <div class="scroll" id="simplerScroller"><svg id="simplerDrawing" role="img" aria-label="Simpler punch arrangement drawing"></svg></div>
   <p class="note">"Use this layout" puts it on the page with its punch list and job writeup. You can switch back there.</p>
 </dialog>
+<dialog id="loadDialog" class="small" aria-labelledby="loadTitle">
+  <div class="drawhead">
+    <h2 id="loadTitle" style="margin:0">Load a job</h2>
+    <div class="tools" style="margin:0"><button type="button" id="openFile">Open from file</button><button type="button" id="closeLoad">Close</button></div>
+  </div>
+  <input type="file" id="jobFile" accept=".json,application/json" hidden>
+  <p class="offer" id="loadProblem" role="alert" hidden></p>
+  <ul id="jobList"></ul>
+  <p class="note">Saved jobs are kept in this browser, on this computer. To back one up or move it to another computer, export it, then use "Open from file" there.</p>
+</dialog>
+<dialog id="askDialog" class="small" aria-labelledby="askText">
+  <form method="dialog">
+    <p id="askText"></p>
+    <div class="tools"><button value="yes" id="askYes"></button><button value="no" id="askNo">Cancel</button></div>
+  </form>
+</dialog>
 <!-- What gets printed. Hidden on screen; js/ui/print.js fills it. -->
 <div id="printSheet">
-  <div class="printHead"><h1>Closing Bend Punch Calculator</h1><div class="figs" id="printFigures"></div></div>
+  <div class="printHead"><div><h1>Closing Bend Punch Calculator</h1><p class="big" id="printJobName"></p></div><div class="figs" id="printFigures"></div></div>
   <p class="offer" id="printStale" hidden>The page was still calculating: this layout is for the inputs before the last change.</p>
   <div id="printNotices"></div>
   <div id="printCharts"></div>
@@ -129,6 +163,7 @@
   <div id="printDetails">
   <div id="printLists">
   <section id="printPull"><h2>Punches to pull</h2><div class="pull" id="printPullCards"></div></section>
+  <section id="printStock"><h2>Punches in stock</h2><div id="printStockList"></div></section>
   <section id="printBreaks"><h2>Closing bends<small>Outside length, then metal thickness</small></h2><div id="printBreakList"></div></section>
   </div>
   <dl id="printInputs"></dl>
@@ -152,5 +187,6 @@
 <script src="js/ui/background.js"></script>
 <script src="js/ui/page.js"></script>
 <script src="js/ui/print.js"></script>
+<script src="js/ui/jobs.js"></script>
 </body>
 </html>

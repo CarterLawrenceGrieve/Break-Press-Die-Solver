@@ -28,6 +28,7 @@ let simplerLayout = null;   // a layout with less nesting, when there is one wor
 let zoomMode = 'setup';     // 'setup' fits the folds, 'bed' shows the whole bed
 let punchesOnly = false;    // true draws the punch layout: punches, gaps and distances, no breaks
 let recalculateTimer = null;
+let openJobSavedAt = null;  // when the saved job on the page was saved; null when it is not one from the list (jobs.js)
 const TYPING_PAUSE = 600;    // ms without typing before recalculating
 
 // A break as text: its length, and its thickness when it has one.
@@ -51,6 +52,20 @@ function loadInputs() {
     if (stored && stored.folds !== undefined) saved = stored;
   } catch (error) { /* storage unavailable: use the example */ }
 
+  showInputs(saved);
+  element('jobName').value = saved.jobName ?? '';
+  openJobSavedAt = saved.jobSavedAt ?? null;
+
+  try {
+    showFractions = localStorage.getItem(STORAGE_KEY + '-frac') === '1';
+    punchesOnly = localStorage.getItem(STORAGE_KEY + '-punches-only') === '1';
+  } catch (error) {}
+  updatePunchesOnlyButton();
+  updateUnitButtons();
+}
+
+// Puts a set of inputs in the form: remembered ones, or those of a job.
+function showInputs(saved) {
   element('folds').value = saved.folds;
   // Older saves listed dies as size x quantity: swap each entry round.
   element('dies').value = saved.diesFormat === DIES_FORMAT ? saved.dies
@@ -65,28 +80,24 @@ function loadInputs() {
   // Older saves could have thickness switched off: that is now a thickness of 0.
   element('defaultThickness').value = saved.useGauge === false ? '0' : saved.defaultThickness ?? '0';
   fitTextareas();
-
-  try {
-    showFractions = localStorage.getItem(STORAGE_KEY + '-frac') === '1';
-    punchesOnly = localStorage.getItem(STORAGE_KEY + '-punches-only') === '1';
-  } catch (error) {}
-  updatePunchesOnlyButton();
-  updateUnitButtons();
 }
+
+// The inputs in the form as they were typed, the way they are saved.
+const readInputs = () => ({
+  folds: element('folds').value,
+  dies: element('dies').value,
+  diesFormat: DIES_FORMAT,
+  endGap: element('endGap').value,
+  maxGap: element('maxGap').value,
+  bedLength: element('bedLength').value,
+  anySize: element('anySize').checked,
+  singleNest: element('singleNest').checked,
+  defaultThickness: element('defaultThickness').value,
+});
 
 function saveInputs() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      folds: element('folds').value,
-      dies: element('dies').value,
-      diesFormat: DIES_FORMAT,
-      endGap: element('endGap').value,
-      maxGap: element('maxGap').value,
-      bedLength: element('bedLength').value,
-      anySize: element('anySize').checked,
-      singleNest: element('singleNest').checked,
-      defaultThickness: element('defaultThickness').value,
-    }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...readInputs(), jobName: element('jobName').value, jobSavedAt: openJobSavedAt }));
   } catch (error) {}
 }
 
@@ -148,6 +159,7 @@ function calculateLayout() {
   const input = { folds: breaks, stock: dieStock.stock, anySize, singleNest: element('singleNest').checked, endGap, maxGap, bedLength };
   clearTimeout(recalculateTimer);
   saveInputs();
+  document.dispatchEvent(new Event('inputsread'));    // jobs.js shows whether they are saved
   const showLayout = solved => {
     layout = bestLayout = solved;
     simplerLayout = null;
@@ -273,6 +285,7 @@ function showResults() {
   // Headline figures: dies, rail used, number of setups.
   const railUsed = railUsedBy(layout);
   const setupCount = setupCountOf(layout);
+  // They sit beside the chart's title, and at the top of the printed page.
   headlineFigures.innerHTML =
     `<div><b class="big">${layout.totalDies}</b><span>punches</span></div>` +
     `<div><b class="big">${escapeHtml(formatInches(railUsed))}</b><span>of ram used of ${escapeHtml(formatInches(layout.bedLength))}</span></div>` +
@@ -385,12 +398,18 @@ element('singleNest').addEventListener('change', () => {
   calculateLayout();
 });
 
-element('loadExample').onclick = () => {
+// Both of these start a different job, so the name goes too: Save can't then
+// put the new inputs over the old job.
+element('loadExample').onclick = async () => {
+  if (element('jobName').value.trim() && !await mayReplaceInputs()) return;
   try { localStorage.removeItem(STORAGE_KEY); } catch (error) {}
   loadInputs();
   calculateLayout();
 };
-element('clearInputs').onclick = () => {
+element('clearInputs').onclick = async () => {
+  if (element('jobName').value.trim() && !await mayReplaceInputs()) return;
+  element('jobName').value = '';
+  openJobSavedAt = null;
   element('folds').value = '';
   fitTextareas();
   calculateLayout();
